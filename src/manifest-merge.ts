@@ -112,13 +112,20 @@ export function mergeManifests(
 	fresh: DiscoverySnapshotV1,
 	options?: { scopedProviders?: readonly string[] },
 ): DiscoverySnapshotV1 {
+	// A warm snapshot includes cached rows for providers we never queried.
+	// Only merge observations from this pass, preserving other rows below.
+	const scopedSet = options?.scopedProviders?.length ? new Set(options.scopedProviders) : null;
+	const inScope = (row: { providerId: string }) => !scopedSet || scopedSet.has(row.providerId);
+	const freshModels = (fresh.models ?? []).filter(inScope);
+	const mergedProviders = (fresh.providers ?? []).filter(inScope);
 	if (!previous) {
 		// Nothing to judge against yet, but every price seen now is the anchor
 		// the next run is checked against.
 		const seen = fresh.discoveredAt ?? Date.now();
 		return {
 			...fresh,
-			models: (fresh.models ?? []).map((m) => {
+			providers: mergedProviders,
+			models: freshModels.map((m) => {
 				const cleanTags = stripHoldTags(m.rawCapabilities);
 				const base = cleanTags !== m.rawCapabilities ? { ...m, rawCapabilities: cleanTags } : m;
 				return withAnchor({ ...base, lastSeenAt: seen } as typeof m & { lastSeenAt: number }, null, seen);
@@ -136,7 +143,7 @@ export function mergeManifests(
 	const now = fresh.discoveredAt ?? Date.now();
 	const freshModelKeys = new Set<string>();
 	const mergedModels: (typeof fresh.models)[number][] = [];
-	for (const rawFresh of fresh.models ?? []) {
+	for (const rawFresh of freshModels) {
 		const cleanCaps = stripHoldTags(rawFresh.rawCapabilities);
 		const f = cleanCaps !== rawFresh.rawCapabilities ? { ...rawFresh, rawCapabilities: cleanCaps } : rawFresh;
 		if (f.key) freshModelKeys.add(f.key);
@@ -234,9 +241,6 @@ export function mergeManifests(
 		}
 		mergedModels.push(withAnchor(kept, resetAnchor ? null : anchor, now));
 	}
-	const scopedSet =
-		options?.scopedProviders && options.scopedProviders.length > 0 ? new Set(options.scopedProviders) : null;
-
 	for (const old of previous.models) {
 		if (!old.key || freshModelKeys.has(old.key)) continue;
 		if (scopedSet && !scopedSet.has(old.providerId)) {
@@ -251,13 +255,6 @@ export function mergeManifests(
 		mergedModels.push({ ...old, missingRunCount: prevMissing + 1, lastSeenAt } as typeof old);
 	}
 
-	const prevProviderById = new Map((previous.providers ?? []).map((p) => [p.providerId, p]));
-	const mergedProviders = (fresh.providers ?? []).map((p) => {
-		if (scopedSet && !scopedSet.has(p.providerId)) {
-			return prevProviderById.get(p.providerId) ?? p;
-		}
-		return p;
-	});
 	const mergedProviderIds = new Set(mergedProviders.map((p) => p.providerId));
 	for (const old of previous.providers ?? []) {
 		if (!mergedProviderIds.has(old.providerId)) {

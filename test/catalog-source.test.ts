@@ -119,6 +119,63 @@ describe("resolveCatalogSource", () => {
 });
 
 describe("local mode", () => {
+	const options = { providers: ["groq"], enrichWithPricing: false };
+	const catalog = (name: string, rate?: number) =>
+		writeCatalog(name, [
+			provider("groq", [
+				card("groq", "llama-x", {
+					pricing: rate === undefined ? undefined : { inputPerMillion: rate, outputPerMillion: rate },
+				}),
+			]),
+			provider("cerebras", [card("cerebras", "llama-y")]),
+		]);
+
+	it("does not restore missing prices from a different local file", async () => {
+		process.env.KOSHA_CATALOG_SOURCE = "local";
+		const config = { keyless: true, cacheDir: join(dir, "cache") };
+		process.env.KOSHA_CATALOG_FILE = await catalog("a.json", 10);
+		await new ModelRegistry(config).fetchLatestDetails(options);
+		process.env.KOSHA_CATALOG_FILE = await catalog("b.json");
+		const result = await new ModelRegistry(config).fetchLatestDetails(options);
+		const model = result.providers[0].models[0];
+		expect(model.id).toBe("llama-x");
+		expect(model.pricing).toBeUndefined();
+		process.env.KOSHA_CATALOG_FILE = await catalog("a.json", 1);
+		const back = await new ModelRegistry(config).fetchLatestDetails(options);
+		expect(back.providers[0].models[0].pricing?.inputPerMillion).toBe(10);
+		expect(back.providers[0].models[0].rawCapabilities).toContain("pricing_quarantined");
+	});
+
+	it("preserves acceptance when refreshing another provider in a warm registry", async () => {
+		process.env.KOSHA_CATALOG_SOURCE = "local";
+		process.env.KOSHA_CATALOG_FILE = await catalog("a.json", 10);
+		const registry = new ModelRegistry({ keyless: true, cacheDir: join(dir, "cache") });
+		await registry.fetchLatestDetails({ ...options, providers: ["groq", "cerebras"] });
+		await catalog("a.json", 1);
+		await registry.fetchLatestDetails(options);
+		expect((await registry.acceptHeldPrice("groq", "llama-x")).status).toBe("accepted");
+		await registry.fetchLatestDetails({ ...options, providers: ["cerebras"] });
+		const next = await registry.fetchLatestDetails(options);
+		expect(next.providers.find((p) => p.id === "groq")?.models[0].pricing?.inputPerMillion).toBe(1);
+	});
+
+	it("discards providers from the previous local file on scoped discovery and cache hits", async () => {
+		process.env.KOSHA_CATALOG_SOURCE = "local";
+		const a = await catalog("a.json", 10);
+		const b = await catalog("b.json", 1);
+		const registry = new ModelRegistry({ keyless: true, cacheDir: join(dir, "cache") });
+		process.env.KOSHA_CATALOG_FILE = a;
+		await registry.fetchLatestDetails({ ...options, providers: ["groq", "cerebras"] });
+		process.env.KOSHA_CATALOG_FILE = b;
+		const fresh = await registry.fetchLatestDetails(options);
+		expect(fresh.providers.map((p) => p.id)).toEqual(["groq"]);
+		expect(registry.provider("cerebras")).toBeUndefined();
+		process.env.KOSHA_CATALOG_FILE = a;
+		const cached = await registry.discover({ ...options, providers: ["cerebras"] });
+		expect(cached.map((p) => p.id)).toEqual(["cerebras"]);
+		expect(registry.provider("groq")).toBeUndefined();
+	});
+
 	it("seeds from the file and never calls the community catalogs", async () => {
 		process.env.KOSHA_CATALOG_SOURCE = "local";
 		process.env.KOSHA_CATALOG_FILE = await writeCatalog("cat.json", [provider("groq", [card("groq", "llama-x")])]);

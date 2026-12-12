@@ -13,6 +13,9 @@ is tracked separately via `DISCOVERY_SCHEMA_VERSION` (v1 as of 0.8.0).
 
 ## [Unreleased]
 
+- Proxy budget checks count all requested completions and native Anthropic tool inputs and results. An interrupted embeddings or non-streaming Messages body returns HTTP 502. Embedding reads keep their upstream timeout until the body finishes.
+- Catalog switches isolate price history by mode and local file path. Refreshing one provider preserves other providers' accepted price holds.
+
 ## [1.18.1] — 2026-11-25
 
 ### Fixed

@@ -26,7 +26,7 @@ import {
 import type { DiscoveryDependencies, RegistryState } from "./registry-state.js";
 import { StaleCachePolicy } from "./resilience.js";
 import { getSubscriptionPlan } from "./subscription-plans.js";
-import type { CredentialResult, DiscoveryError, DiscoveryOptions, Enricher, ProviderDiscoverer, ProviderInfo } from "./types.js";
+import type { CredentialResult, DiscoveryError, DiscoveryOptions, ProviderDiscoverer, ProviderInfo } from "./types.js";
 
 export type { PriceAnchor, PricingHold } from "./manifest-merge.js";
 export {
@@ -40,8 +40,20 @@ export {
 	PRICING_QUARANTINE_THRESHOLD,
 	PRICING_SOURCES_DISAGREE,
 } from "./manifest-merge.js";
-export { type AcceptHeldPriceResult, acceptHeldPrice, CATALOG_ONLY_FILE, exportRegistryManifest, REGISTRY_MANIFEST_PATH } from "./manifest-store.js";
-export { ANOMALY_FILE, appendAnomalies, detectPricingAnomalies, type PricingAnomaly, unloggedAnomalies } from "./pricing-anomalies.js";
+export {
+	type AcceptHeldPriceResult,
+	acceptHeldPrice,
+	CATALOG_ONLY_FILE,
+	exportRegistryManifest,
+	REGISTRY_MANIFEST_PATH,
+} from "./manifest-store.js";
+export {
+	ANOMALY_FILE,
+	appendAnomalies,
+	detectPricingAnomalies,
+	type PricingAnomaly,
+	unloggedAnomalies,
+} from "./pricing-anomalies.js";
 export {
 	applyCuratedPricing,
 	credentialStamp,
@@ -75,12 +87,28 @@ function resetAllCatalogCaches(includeLocal = true): void {
 	}
 }
 
+function selectCatalog(state: RegistryState): void {
+	const key = catalogCacheKey("registry");
+	if (state.loadedCatalogKey !== undefined && state.loadedCatalogKey !== key) {
+		// Scoped loads only replace the queried providers. A different file
+		// must not inherit the rest of the previous catalog's routes.
+		state.providerMap.clear();
+		state.credentialStamps.clear();
+		state.index = null;
+		state.lastSnapshotCache = null;
+		state.lastDiscoveryErrors = [];
+		state.discoveredAt = 0;
+	}
+	state.loadedCatalogKey = key;
+}
+
 export async function registryDiscover(
 	state: RegistryState,
 	dependencies: DiscoveryDependencies,
 	options?: DiscoveryOptions,
 ): Promise<ProviderInfo[]> {
 	const beforeSnapshot = dependencies.snapshotForDelta();
+	selectCatalog(state);
 	const providers = options?.providers?.map((providerId) => normalizeProviderId(providerId) ?? providerId);
 	const force = options?.force ?? false;
 
@@ -280,6 +308,7 @@ export interface EnrichOnlyResult {
  * Load cached provider data, re-run LiteLLM enrichment, and persist results.
  */
 export async function registryEnrichOnly(state: RegistryState): Promise<EnrichOnlyResult | null> {
+	selectCatalog(state);
 	const allEntry = await state.cache.get<ProviderInfo[]>(catalogCacheKey("providers_all"));
 	if (!allEntry) return null;
 

@@ -8,10 +8,10 @@
  */
 
 import { randomBytes } from "crypto";
-import { mkdir, open, readdir, rename, stat, unlink, writeFile } from "fs/promises";
+import { copyFile, mkdir, open, readdir, rename, stat, unlink, writeFile } from "fs/promises";
 import { homedir } from "os";
 import { dirname, join } from "path";
-import { resolveCatalogSource } from "./catalog-source.js";
+import { catalogCacheKey, resolveCatalogSource } from "./catalog-source.js";
 import { buildCatalogOnlyRows } from "./discovery/catalog-only.js";
 import type { DiscoverySnapshotV1 } from "./discovery-contract.js";
 import { DISCOVERY_SCHEMA_VERSION } from "./discovery-contract.js";
@@ -76,15 +76,17 @@ export async function exportRegistryManifest(
 	let fresh: DiscoverySnapshotV1 | null = null;
 	let merged: DiscoverySnapshotV1 | null = null;
 	try {
-		fresh = state.lastSnapshotCache ?? registryDiscoverySnapshot(state);
-		state.lastSnapshotCache = fresh;
+		fresh = {
+			...(state.lastSnapshotCache ?? registryDiscoverySnapshot(state)),
+			catalogKey: catalogCacheKey("registry"),
+		};
 		manifestPath = resolveManifestPath(state);
 		await mkdir(dirname(manifestPath), { recursive: true, mode: 0o700 });
 		await sweepStaleTmpFiles(manifestPath);
 
 		lock = await acquireExportLock(`${manifestPath}.lock`);
 
-		const previousManifest = await readPreviousManifest(manifestPath);
+		const previousManifest = await readPreviousManifest(manifestPath, fresh.catalogKey, true);
 		merged = mergeManifests(previousManifest, fresh, { scopedProviders: options?.scopedProviders });
 
 		try {
@@ -122,7 +124,7 @@ export async function exportRegistryManifest(
 		console.warn(`[kosha] manifest export failed (${manifestPath ?? "unknown path"}): ${reason}`);
 		if (!merged && fresh) {
 			try {
-				const previous = manifestPath ? await readPreviousManifest(manifestPath) : null;
+				const previous = manifestPath ? await readPreviousManifest(manifestPath, fresh.catalogKey) : null;
 				merged = mergeManifests(previous, fresh, { scopedProviders: options?.scopedProviders });
 			} catch {
 				// Nothing left to judge against; the caller keeps what it has.
@@ -151,6 +153,7 @@ export async function acceptHeldPrice(
 	const lock = await acquireExportLock(`${manifestPath}.lock`);
 	try {
 		const manifest = await readManifestFile(manifestPath);
+		if (manifest && !matchesCatalog(manifest, catalogCacheKey("registry"))) return { status: "not-found" };
 		const row = manifest?.models.find((m) => m.providerId === providerId && m.modelId === modelId);
 		if (!manifest || !row) return { status: "not-found" };
 		const hold = (row as { pricingHold?: PricingHold }).pricingHold;
@@ -170,20 +173,46 @@ export async function acceptHeldPrice(
 	}
 }
 
-/** Read the current manifest or fall back to the newest readable `.bak` copy. */
-export async function readPreviousManifest(manifestPath: string): Promise<DiscoverySnapshotV1 | null> {
+function matchesCatalog(snapshot: DiscoverySnapshotV1, key: string): boolean {
+	return (snapshot.catalogKey ?? "registry") === key;
+}
+
+/** Never apply a different catalog's prices, holds or recovery backups. */
+export async function readPreviousManifest(
+	manifestPath: string,
+	key = catalogCacheKey("registry"),
+	checkpointOnSwitch = false,
+): Promise<DiscoverySnapshotV1 | null> {
 	try {
 		const current = await readManifestFile(manifestPath, true);
-		if (current) return current;
+		if (current) {
+			if (matchesCatalog(current, key)) return current;
+			// Only the exporting caller holds the lock. Save the outgoing
+			// catalog's accepted prices before replacing the public manifest.
+			const outgoing = current.catalogKey ?? "registry";
+			if (checkpointOnSwitch && /^(?:pinned_|local_[a-f0-9]{8}_)?registry$/.test(outgoing)) {
+				const checkpoint = `${manifestPath}.${outgoing}`;
+				const tmp = `${checkpoint}.${randomBytes(4).toString("hex")}.tmp`;
+				try {
+					await copyFile(manifestPath, tmp);
+					await rename(tmp, checkpoint);
+				} finally {
+					await unlink(tmp).catch(() => {});
+				}
+			}
+			const prior = await readManifestFile(`${manifestPath}.${key}`);
+			return prior && matchesCatalog(prior, key) ? prior : null;
+		}
 	} catch (err) {
 		if (err instanceof UnsupportedManifestSchemaError) {
 			// Do not downgrade a newer schema file to an older `.bak` copy.
 			return null;
 		}
+		throw err;
 	}
 	for (const backup of await listBackups(manifestPath)) {
 		const parsed = await readManifestFile(backup);
-		if (parsed) return parsed;
+		if (parsed && matchesCatalog(parsed, key)) return parsed;
 	}
 	return null;
 }

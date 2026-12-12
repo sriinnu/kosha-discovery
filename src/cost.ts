@@ -264,11 +264,17 @@ export function estimateRequestCost(
 		Number.isFinite(requestBody.max_completion_tokens) &&
 		requestBody.max_completion_tokens > 0
 			? requestBody.max_completion_tokens
-			: typeof requestBody.max_tokens === "number" && Number.isFinite(requestBody.max_tokens) && requestBody.max_tokens > 0
+			: typeof requestBody.max_tokens === "number" &&
+					Number.isFinite(requestBody.max_tokens) &&
+					requestBody.max_tokens > 0
 				? requestBody.max_tokens
 				: undefined;
-	const expectedOutputTokens =
-		requestedOutput !== undefined ? Math.floor(requestedOutput) : DEFAULT_EXPECTED_OUTPUT_TOKENS;
+	// OpenAI bills every choice but shares the prompt.
+	const perChoice = requestedOutput !== undefined ? Math.floor(requestedOutput) : DEFAULT_EXPECTED_OUTPUT_TOKENS;
+	const n = requestBody.n;
+	const choices = typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : 1;
+	const expectedOutputTokens = perChoice * choices;
+	if (!Number.isSafeInteger(expectedOutputTokens)) return null;
 
 	const resolved = resolvePricing(pricing, { at, promptTokens: inputTokens });
 	const estimatedUsd =
@@ -292,21 +298,26 @@ function approximateInputTokens(body: Record<string, unknown>): number {
 	if (Array.isArray(messages)) {
 		let chars = 0;
 		let images = 0;
-		for (const msg of messages) {
-			if (!msg || typeof msg !== "object") continue;
-			const content = (msg as { content?: unknown }).content;
-			if (typeof content === "string") {
-				chars += content.length;
-			} else if (Array.isArray(content)) {
-				for (const part of content) {
-					if (typeof part === "string") chars += part.length;
-					else if (part && typeof part === "object") {
-						const typed = part as { type?: unknown; text?: unknown };
-						if (typeof typed.text === "string") chars += typed.text.length;
-						else if (typed.type === "image_url" || typed.type === "input_image" || typed.type === "image") images += 1;
-					}
+		const countContent = (content: unknown) => {
+			// Walk nested Anthropic tool results without charging base64 as text.
+			const pending: unknown[] = [content];
+			while (pending.length) {
+				const part = pending.pop();
+				if (typeof part === "string") chars += part.length;
+				else if (Array.isArray(part)) {
+					for (const item of part) pending.push(item);
+				} else if (part && typeof part === "object") {
+					const block = part as Record<string, unknown>;
+					if (block.type === "tool_use" && block.input != null) chars += JSON.stringify(block.input).length;
+					else if (block.type === "tool_result") pending.push(block.content);
+					else if (typeof block.text === "string") chars += block.text.length;
+					else if (block.type === "image_url" || block.type === "input_image" || block.type === "image") images += 1;
 				}
 			}
+		};
+		for (const msg of messages) {
+			if (!msg || typeof msg !== "object") continue;
+			countContent((msg as { content?: unknown }).content);
 			// Agent traffic: the arguments of earlier tool calls are input too.
 			const toolCalls = (msg as { tool_calls?: unknown }).tool_calls;
 			if (Array.isArray(toolCalls)) {
@@ -316,16 +327,7 @@ function approximateInputTokens(body: Record<string, unknown>): number {
 				}
 			}
 		}
-		// Anthropic-shaped requests carry top-level `system` (string or text blocks).
-		if (typeof body.system === "string") {
-			chars += body.system.length;
-		} else if (Array.isArray(body.system)) {
-			for (const part of body.system) {
-				if (part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string") {
-					chars += ((part as { text: string }).text).length;
-				}
-			}
-		}
+		countContent(body.system);
 		// Tool definitions are sent (and billed) on every request.
 		if (Array.isArray(body.tools)) chars += JSON.stringify(body.tools).length;
 		if (chars > 0 || images > 0) return Math.ceil(chars / CHARS_PER_TOKEN) + images * TOKENS_PER_IMAGE;
@@ -404,8 +406,7 @@ export async function readSpendForMonth(
 	// for pre-partitioning history. Order matters only for readability —
 	// both are filtered by the same ts window below.
 	const partitionPath = partitionPathFor(ledgerPath, nowMs);
-	const sources =
-		resolve(partitionPath) === resolve(ledgerPath) ? [partitionPath] : [partitionPath, ledgerPath];
+	const sources = resolve(partitionPath) === resolve(ledgerPath) ? [partitionPath] : [partitionPath, ledgerPath];
 	let total = 0;
 	for (const file of sources) {
 		let raw: string;

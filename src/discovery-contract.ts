@@ -153,6 +153,8 @@ export interface DiscoveryHealthRecord {
 /** Full v1 discovery snapshot. */
 export interface DiscoverySnapshotV1 {
 	schemaVersion: number;
+	/** Disk manifest identity. Older manifests default to community. */
+	catalogKey?: string;
 	discoveredAt: number | null;
 	cursor: string;
 	providers: DiscoveryProviderV1[];
