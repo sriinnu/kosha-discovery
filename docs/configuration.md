@@ -136,6 +136,12 @@ Or in `~/.kosharc.json`:
   downloaded snapshot works as a local catalog too.
 - Each mode keeps its own disk cache, so switching never serves data cached
   under another mode.
+- `~/.kosha/registry.json` contains the last exported catalog. When you
+  switch modes or local file paths, Kosha saves the outgoing manifest as
+  `registry.json.<catalogKey>` and restores the incoming catalog's price
+  history if available. Local keys use a hash of the resolved file path.
+  Update a file in place to keep its price holds. Older manifests without a
+  key count as community data.
 - `kosha doctor` shows the mode, where it was set, and how old the catalog is.
 - A project's `kosha.config.json` may only set `pinned`; see
   [credentials](credentials.md#config-file-optional).

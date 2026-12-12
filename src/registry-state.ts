@@ -12,14 +12,7 @@ import { KoshaCache } from "./cache.js";
 import type { DiscoveryDeltaV1, DiscoverySnapshotV1 } from "./discovery-contract.js";
 import type { RegistryIndex } from "./registry-index.js";
 import { HealthTracker } from "./resilience.js";
-import type {
-	CredentialResult,
-	DiscoveryError,
-	KoshaConfig,
-	ProviderCredentialPrompt,
-	ProviderDiscoverer,
-	ProviderInfo,
-} from "./types.js";
+import type { CredentialResult, DiscoveryError, KoshaConfig, ProviderDiscoverer, ProviderInfo } from "./types.js";
 
 /**
  * Observation data used to build normalized provider-health summaries.
@@ -39,6 +32,8 @@ export interface ProviderObservation {
  * All mutable state owned by a {@link ModelRegistry} instance.
  */
 export interface RegistryState {
+	/** Catalog that populated the in-memory provider map. */
+	loadedCatalogKey?: string;
 	/** Discovered providers keyed by canonical provider ID. */
 	providerMap: Map<string, ProviderInfo>;
 	/**
@@ -99,7 +94,10 @@ export interface DiscoveryDependencies {
 	/** Record a successful mutation into the delta stream. */
 	recordDiscoveryMutation: (previousSnapshot: DiscoverySnapshotV1 | null) => void;
 	/** Store provider latency/error observations. */
-	recordObservation: (providerId: string, entry: { latencyMs: number; errorType: ProviderObservation["lastErrorType"] }) => void;
+	recordObservation: (
+		providerId: string,
+		entry: { latencyMs: number; errorType: ProviderObservation["lastErrorType"] },
+	) => void;
 	/** Normalize an error message into a provider observation class. */
 	classifyError: (errorMessage: string) => ProviderObservation["lastErrorType"];
 }

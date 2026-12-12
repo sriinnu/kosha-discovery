@@ -270,9 +270,7 @@ function isForwardable(model: ModelCard): boolean {
 	if (descriptor.transport === "openai-compatible-http") return true;
 	if (descriptor.transport === "native-http") {
 		return (
-			NATIVE_OPENAI_WIRE.has(model.provider) ||
-			TRANSLATABLE_WIRE.has(model.provider) ||
-			descriptor.wire === "anthropic"
+			NATIVE_OPENAI_WIRE.has(model.provider) || TRANSLATABLE_WIRE.has(model.provider) || descriptor.wire === "anthropic"
 		);
 	}
 	return false; // cloud-sdk (bedrock, vertex) needs per-SDK translation
@@ -785,7 +783,10 @@ export async function drainPendingLedgerWrites(): Promise<void> {
 }
 
 /** Cancel a slow upstream SSE stream if no chunk arrives inside `idleMs`. */
-function withStreamIdleTimeout(stream: ReadableStream<Uint8Array>, idleMs = STREAM_IDLE_TIMEOUT_MS): ReadableStream<Uint8Array> {
+function withStreamIdleTimeout(
+	stream: ReadableStream<Uint8Array>,
+	idleMs = STREAM_IDLE_TIMEOUT_MS,
+): ReadableStream<Uint8Array> {
 	const reader = stream.getReader();
 	return new ReadableStream<Uint8Array>({
 		async pull(controller) {
@@ -1339,7 +1340,10 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				(upstream.status === 401 || upstream.status === 403);
 			const retryableAuthFailure = hasMoreCandidates && (upstream.status === 401 || upstream.status === 403);
 			const retryableThrottle = hasMoreCandidates && upstream.status === 429;
-			if ((upstream.status >= 500 || planRefusedSharedKey || retryableAuthFailure || retryableThrottle) && fetchAttempts < MAX_FETCHES) {
+			if (
+				(upstream.status >= 500 || planRefusedSharedKey || retryableAuthFailure || retryableThrottle) &&
+				fetchAttempts < MAX_FETCHES
+			) {
 				releaseTimer();
 				attemptChain.push(`${model.provider}:${upstream.status}`);
 				await upstream.body?.cancel().catch(() => {});
@@ -1829,7 +1833,10 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 			const attemptStart = Date.now();
 			const upstreamAbort = new AbortController();
 			const upstreamTimer = setTimeout(
-				() => upstreamAbort.abort(new DOMException(`upstream did not respond within ${UPSTREAM_TIMEOUT_MS}ms`, "TimeoutError")),
+				() =>
+					upstreamAbort.abort(
+						new DOMException(`upstream did not respond within ${UPSTREAM_TIMEOUT_MS}ms`, "TimeoutError"),
+					),
 				UPSTREAM_TIMEOUT_MS,
 			);
 			const upstreamHeaders: Record<string, string> = { "content-type": "application/json" };
@@ -1855,12 +1862,16 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				bumpProxyMetric(model.provider, false, errLatency);
 				if (fetchAttempts < MAX_FETCHES) continue;
 				const message = redactSecrets(err instanceof Error ? err.message : String(err));
-				return ctx.json({ error: `upstream unreachable: ${message}`, resolvedProvider: model.provider, attemptChain }, 502);
+				return ctx.json(
+					{ error: `upstream unreachable: ${message}`, resolvedProvider: model.provider, attemptChain },
+					502,
+				);
 			}
-			clearTimeout(upstreamTimer);
 			const retryable =
-				hasMoreCandidates && (upstream.status >= 500 || upstream.status === 429 || upstream.status === 401 || upstream.status === 403);
+				hasMoreCandidates &&
+				(upstream.status >= 500 || upstream.status === 429 || upstream.status === 401 || upstream.status === 403);
 			if (retryable && fetchAttempts < MAX_FETCHES) {
+				clearTimeout(upstreamTimer);
 				attemptChain.push(`${model.provider}:${upstream.status}`);
 				await upstream.body?.cancel().catch(() => {});
 				const errorType = upstream.status === 429 ? "throttled" : upstream.status >= 500 ? "transport" : "auth_error";
@@ -1875,7 +1886,6 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 			}
 			attemptChain.push(`${model.provider}:${upstream.status}`);
 			const latencyMs = Date.now() - attemptStart;
-			recordTerminalOutcome(model.provider, upstream.status, latencyMs, upstream.ok);
 			const responseHeaders = new Headers({
 				"x-kosha-model": headerSafe(model.id, 200),
 				"x-kosha-provider": headerSafe(model.provider, 100),
@@ -1885,10 +1895,21 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 			const contentType = upstream.headers.get("content-type") ?? "";
 			if (contentType) responseHeaders.set("content-type", headerSafe(contentType, 200));
 			if (estimate) responseHeaders.set("x-kosha-estimated-cost-usd", estimate.estimatedUsd.toFixed(6));
-			const text = await upstream.text().catch(() => "");
+			// A 2xx may already be billable even if the body fails. Keep the
+			// estimate below, but never retry or return an empty success.
+			const text = await upstream
+				.text()
+				.catch(() => null)
+				.finally(() => clearTimeout(upstreamTimer));
+			recordTerminalOutcome(
+				model.provider,
+				text === null ? 502 : upstream.status,
+				latencyMs,
+				text !== null && upstream.ok,
+			);
 			let usageRaw: unknown = null;
 			try {
-				usageRaw = (JSON.parse(text) as { usage?: unknown }).usage ?? null;
+				if (text !== null) usageRaw = (JSON.parse(text) as { usage?: unknown }).usage ?? null;
 			} catch {
 				// non-JSON
 			}
@@ -1924,6 +1945,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 						: { usageSource: "estimate" as const }),
 				});
 			}
+			if (text === null) return ctx.json({ error: "upstream body could not be read" }, 502);
 			return new Response(upstream.ok ? text : redactSecrets(text), {
 				status: upstream.status,
 				headers: responseHeaders,
@@ -2027,7 +2049,10 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 			const attemptStart = Date.now();
 			const upstreamAbort = new AbortController();
 			const upstreamTimer = setTimeout(
-				() => upstreamAbort.abort(new DOMException(`upstream did not respond within ${UPSTREAM_TIMEOUT_MS}ms`, "TimeoutError")),
+				() =>
+					upstreamAbort.abort(
+						new DOMException(`upstream did not respond within ${UPSTREAM_TIMEOUT_MS}ms`, "TimeoutError"),
+					),
 				UPSTREAM_TIMEOUT_MS,
 			);
 			const releaseTimer = () => clearTimeout(upstreamTimer);
@@ -2052,7 +2077,10 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				bumpProxyMetric(model.provider, false, errLatency);
 				if (fetchAttempts < MAX_FETCHES) continue;
 				const message = redactSecrets(err instanceof Error ? err.message : String(err));
-				return ctx.json({ error: `upstream unreachable: ${message}`, resolvedProvider: model.provider, attemptChain }, 502);
+				return ctx.json(
+					{ error: `upstream unreachable: ${message}`, resolvedProvider: model.provider, attemptChain },
+					502,
+				);
 			}
 			const planRefusedSharedKey =
 				(isPlanBilled(model) || descriptor?.subscriptionPlan === true) &&
@@ -2084,7 +2112,6 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 			}
 			attemptChain.push(`${model.provider}:${upstream.status}`);
 			const latencyMs = Date.now() - attemptStart;
-			recordTerminalOutcome(model.provider, upstream.status, latencyMs, upstream.ok, planRefusedSharedKey);
 			const responseHeaders = new Headers({
 				"x-kosha-model": headerSafe(model.id, 200),
 				"x-kosha-provider": headerSafe(model.provider, 100),
@@ -2132,6 +2159,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				if (kind === "request") hold.write = p;
 			};
 			if (upstream.ok && upstream.body && contentType.includes("text/event-stream")) {
+				recordTerminalOutcome(model.provider, upstream.status, latencyMs, true);
 				recordRow(null, "request");
 				const { stream, usage } = observeAnthropicStreamUsage(upstream.body);
 				void trackLedgerWrite(
@@ -2140,8 +2168,16 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				releaseTimer();
 				return new Response(withStreamIdleTimeout(stream), { status: upstream.status, headers: responseHeaders });
 			}
-			const text = await upstream.text().catch(() => "");
-			releaseTimer();
+			const text = await upstream
+				.text()
+				.catch(() => null)
+				.finally(releaseTimer);
+			if (text === null) {
+				recordTerminalOutcome(model.provider, 502, latencyMs, false);
+				recordRow(null);
+				return ctx.json({ error: "upstream body could not be read" }, 502);
+			}
+			recordTerminalOutcome(model.provider, upstream.status, latencyMs, upstream.ok, planRefusedSharedKey);
 			let usageRaw: unknown = null;
 			try {
 				usageRaw = (JSON.parse(text) as { usage?: unknown }).usage ?? null;
