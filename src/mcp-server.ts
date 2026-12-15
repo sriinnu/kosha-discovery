@@ -962,8 +962,8 @@ function send(msg: JsonRpcMessage): void {
 /** Start the newline-delimited JSON-RPC loop over stdio. */
 export function runStdioServer(deps: McpDeps = defaultDeps): void {
 	let buffer = "";
-	/** In-flight requests, so an EOF on stdin waits for their answers before exiting. */
-	const pending = new Set<Promise<void>>();
+	// Let Node drain naturally after stdin EOF. A completed request may still
+	// have a large reply queued on the stdout pipe.
 	process.stdin.setEncoding("utf-8");
 	process.stdin.on("data", (chunk: string) => {
 		if (Buffer.byteLength(buffer, "utf8") + Buffer.byteLength(chunk, "utf8") > MAX_STDIO_BUFFER_BYTES) {
@@ -990,24 +990,14 @@ export function runStdioServer(deps: McpDeps = defaultDeps): void {
 				send(fail(null, JSON_RPC.PARSE_ERROR, "Parse error"));
 				continue;
 			}
-			const job = handleJsonRpc(parsed, deps)
+			void handleJsonRpc(parsed, deps)
 				.then((response) => {
 					if (response) send(response);
 				})
 				.catch((err) => {
 					process.stderr.write(`[kosha-mcp] ${err}\n`);
-				})
-				.finally(() => {
-					pending.delete(job);
 				});
-			pending.add(job);
 		}
-	});
-
-	// One-shot / piped clients half-close stdin right after writing their
-	// request; exiting immediately would drop the answer still being computed.
-	process.stdin.on("end", () => {
-		Promise.allSettled(pending).then(() => process.exit(0));
 	});
 }
 
