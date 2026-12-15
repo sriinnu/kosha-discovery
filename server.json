@@ -8,13 +8,13 @@
     "url": "https://github.com/sriinnu/kosha-discovery",
     "source": "github"
   },
-  "version": "1.18.2",
+  "version": "1.18.3",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@sriinnu/kosha-discovery",
-      "version": "1.18.2",
+      "version": "1.18.3",
       "transport": {
         "type": "stdio"
       },

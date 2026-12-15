@@ -13,6 +13,13 @@ is tracked separately via `DISCOVERY_SCHEMA_VERSION` (v1 as of 0.8.0).
 
 ## [Unreleased]
 
+## [1.18.3] — 2026-12-15
+
+### Fixed
+
+- The MCP server finishes writing pending JSON-RPC replies when a piped client closes stdin. Slow readers now receive complete responses, including large `tools/list` results.
+- Updated the Hono server packages and development tools in the lockfile.
+
 ## [1.18.2] — 2026-12-12
 
 ### Fixed
