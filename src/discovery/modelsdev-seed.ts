@@ -11,6 +11,7 @@
  * @module
  */
 
+import { isPlausibleBandWrite } from "../price-trust.js";
 import { isSubscriptionPlanProvider, SUBSCRIPTION_PLANS } from "../subscription-plans.js";
 import type { ModelCard, ModelMode, ModelPricing, ModelStatus, PricingBand } from "../types.js";
 import {
@@ -331,13 +332,14 @@ function extractPricing(entry: ModelsDevModel): ModelPricing | undefined {
 function contextBands(cost: ModelsDevCost): PricingBand[] {
 	const bands: PricingBand[] = [];
 	function add(size: number, rates: NonNullable<ModelsDevCost["context_over_200k"]>) {
-		const { input, output, cache_read } = rates;
+		const { input, output, cache_read, cache_write } = rates;
 		if (!isFiniteNumber(input) || input < 0 || !isFiniteNumber(output) || output < 0) return;
 		bands.push({
 			aboveInputTokens: size,
 			inputPerMillion: input,
 			outputPerMillion: output,
 			...(isFiniteNumber(cache_read) && cache_read >= 0 ? { cacheReadPerMillion: cache_read } : {}),
+			...(isPlausibleBandWrite(input, cache_write) ? { cacheWritePerMillion: cache_write } : {}),
 		});
 	}
 	if (Array.isArray(cost.tiers)) {

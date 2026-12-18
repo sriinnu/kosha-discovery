@@ -252,6 +252,8 @@ export interface PricingBand {
 	inputPerMillion: number;
 	outputPerMillion: number;
 	cacheReadPerMillion?: number;
+	/** A flat cache-write rate when no lifetime-specific tiers are available. */
+	cacheWritePerMillion?: number;
 	cacheWrites?: CacheWriteTier[];
 }
 

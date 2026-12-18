@@ -221,8 +221,9 @@ export function resolvePricing(pricing: ModelPricing, options: ResolveOptions = 
 			? band.outputPerMillion * (tier.outputPerMillion / baseStandard.outputPerMillion)
 			: (tier?.outputPerMillion ?? band.outputPerMillion);
 
-	const writes: CacheWriteTier[] | undefined =
-		band.cacheWrites ?? baseStandard.cacheWrites?.map((t) => ({ ...t, perMillion: t.perMillion * scale }));
+	const writes: CacheWriteTier[] | undefined = band.cacheWrites?.length
+		? band.cacheWrites
+		: baseStandard.cacheWrites?.map((t) => ({ ...t, perMillion: t.perMillion * scale }));
 	const resolved: ResolvedPricing = {
 		...baseStandard,
 		inputPerMillion: tierInput,
@@ -233,7 +234,7 @@ export function resolvePricing(pricing: ModelPricing, options: ResolveOptions = 
 		? tier.cacheReadPerMillion * scale
 		: (band.cacheReadPerMillion ?? scaleRate(baseStandard.cacheReadPerMillion));
 	if (read !== undefined) resolved.cacheReadPerMillion = read;
-	if (writes) {
+	if (writes?.length) {
 		resolved.cacheWrites = writes;
 		const synced = syncWriteMirrors({ ...resolved, cacheWrites: writes });
 		resolved.cacheWrites = synced.cacheWrites;
@@ -241,7 +242,7 @@ export function resolvePricing(pricing: ModelPricing, options: ResolveOptions = 
 		if (synced.cacheWrite1hPerMillion !== undefined) resolved.cacheWrite1hPerMillion = synced.cacheWrite1hPerMillion;
 		else delete resolved.cacheWrite1hPerMillion;
 	} else {
-		const write = scaleRate(baseStandard.cacheWritePerMillion);
+		const write = band.cacheWritePerMillion ?? scaleRate(baseStandard.cacheWritePerMillion);
 		if (write !== undefined) resolved.cacheWritePerMillion = write;
 		const write1h = scaleRate(baseStandard.cacheWrite1hPerMillion);
 		if (write1h !== undefined) resolved.cacheWrite1hPerMillion = write1h;

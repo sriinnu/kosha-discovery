@@ -153,11 +153,17 @@ function saneTier(tier: unknown): boolean {
 	return !!t && num(t.ttlSeconds) && t.ttlSeconds > 0 && isSaneRate(t.perMillion);
 }
 
+/** Apply the short-write guard to a band's own input rate, not the base rate. */
+export function isPlausibleBandWrite(input: unknown, write: unknown): write is number {
+	return num(input) && input >= 0 && num(write) && write >= input && write <= input * MAX_SHORT_WRITE_MULTIPLE;
+}
+
 function saneBand(band: unknown): boolean {
 	const b = band as Record<string, unknown> | null;
 	if (!b || !num(b.aboveInputTokens) || b.aboveInputTokens <= 0) return false;
 	if (!isSaneRate(b.inputPerMillion) || !isSaneRate(b.outputPerMillion)) return false;
 	if (b.cacheReadPerMillion !== undefined && !isSaneRate(b.cacheReadPerMillion)) return false;
+	if (b.cacheWritePerMillion !== undefined && !isPlausibleBandWrite(b.inputPerMillion, b.cacheWritePerMillion)) return false;
 	return b.cacheWrites === undefined || (Array.isArray(b.cacheWrites) && b.cacheWrites.every(saneTier));
 }
 
