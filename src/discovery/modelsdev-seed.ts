@@ -12,14 +12,14 @@
  */
 
 import { isSubscriptionPlanProvider, SUBSCRIPTION_PLANS } from "../subscription-plans.js";
-import type { ModelCard, ModelMode, ModelPricing, ModelStatus } from "../types.js";
+import type { ModelCard, ModelMode, ModelPricing, ModelStatus, PricingBand } from "../types.js";
 import {
 	applyFreeTierFlag,
 	CATALOG_ONLY_CAPABILITY,
 	FREE_TIER_CAPABILITY,
 	SUBSCRIPTION_PLAN_CAPABILITY,
 } from "./free-tier.js";
-import { loadModelsDevCatalog, type ModelsDevModel, type ModelsDevProvider } from "./modelsdev-catalog.js";
+import { loadModelsDevCatalog, type ModelsDevCost, type ModelsDevModel, type ModelsDevProvider } from "./modelsdev-catalog.js";
 
 /** Maximum models seeded for a single provider. */
 const MAX_MODELS_PER_SEED = 1_000;
@@ -315,21 +315,40 @@ function extractPricing(entry: ModelsDevModel): ModelPricing | undefined {
 	if (isFiniteNumber(cost.cache_write)) pricing.cacheWritePerMillion = cost.cache_write;
 	if (isFiniteNumber(cost.batch?.input)) pricing.batchInputPerMillion = cost.batch.input;
 	if (isFiniteNumber(cost.batch?.output)) pricing.batchOutputPerMillion = cost.batch.output;
-	if (isFiniteNumber(cost.context_over_200k?.input) && isFiniteNumber(cost.context_over_200k?.output)) {
-		const longBand = {
-			aboveInputTokens: 200_000,
-			inputPerMillion: cost.context_over_200k.input,
-			outputPerMillion: cost.context_over_200k.output,
-			...(isFiniteNumber(cost.context_over_200k.cache_read)
-				? { cacheReadPerMillion: cost.context_over_200k.cache_read }
-				: {}),
-		};
-		pricing.bands = [longBand];
-		pricing.longContextThresholdTokens = 200_000;
-		pricing.longContextInputPerMillion = longBand.inputPerMillion;
-		pricing.longContextOutputPerMillion = longBand.outputPerMillion;
+	const bands = contextBands(cost);
+	const first = bands[0];
+	if (first) {
+		pricing.bands = bands;
+		pricing.longContextThresholdTokens = first.aboveInputTokens;
+		pricing.longContextInputPerMillion = first.inputPerMillion;
+		pricing.longContextOutputPerMillion = first.outputPerMillion;
 	}
 	return pricing;
+}
+
+// context_over_200k can be a mirror of a tier whose actual threshold is 272K.
+// Adding both would start charging the long rate 72K tokens too soon.
+function contextBands(cost: ModelsDevCost): PricingBand[] {
+	const bands: PricingBand[] = [];
+	function add(size: number, rates: NonNullable<ModelsDevCost["context_over_200k"]>) {
+		const { input, output, cache_read } = rates;
+		if (!isFiniteNumber(input) || input < 0 || !isFiniteNumber(output) || output < 0) return;
+		bands.push({
+			aboveInputTokens: size,
+			inputPerMillion: input,
+			outputPerMillion: output,
+			...(isFiniteNumber(cache_read) && cache_read >= 0 ? { cacheReadPerMillion: cache_read } : {}),
+		});
+	}
+	if (Array.isArray(cost.tiers)) {
+		for (const entry of cost.tiers) {
+			const tier = entry?.tier;
+			if (tier?.type !== "context" || !isFiniteNumber(tier.size) || !Number.isSafeInteger(tier.size) || tier.size <= 0) continue;
+			add(tier.size, entry);
+		}
+	}
+	if (!bands.length && cost.context_over_200k) add(200_000, cost.context_over_200k);
+	return bands.sort((a, b) => a.aboveInputTokens - b.aboveInputTokens);
 }
 
 function isFiniteNumber(value: number | undefined): value is number {
