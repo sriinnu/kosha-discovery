@@ -38,6 +38,7 @@
  * @module
  */
 
+import { supportsProxyWire } from "./route-access.js";
 import { randomUUID } from "node:crypto";
 import type { Context, Hono } from "hono";
 import {
@@ -264,7 +265,7 @@ function parseKoshaHint(model: string): KoshaHint | null {
 function isForwardable(model: ModelCard): boolean {
 	// Retired models are no longer served upstream — never offer them as a
 	// proxy route, even when their transport would otherwise be forwardable.
-	if (isRetired(model)) return false;
+	if (isRetired(model) || !supportsProxyWire(model)) return false;
 	const descriptor = getProviderDescriptor(model.provider);
 	if (!descriptor) return false;
 	if (descriptor.transport === "openai-compatible-http") return true;

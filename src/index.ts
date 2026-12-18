@@ -6,6 +6,7 @@
  * @module
  */
 
+export { listOpenCodeModels } from "./opencode-cli.js";
 export { AliasResolver, DEFAULT_ALIASES } from "./aliases.js";
 export { KoshaCache } from "./cache.js";
 export type { CatalogEnvelope, CatalogReport, CatalogSource, ResolvedCatalogSource } from "./catalog-source.js";

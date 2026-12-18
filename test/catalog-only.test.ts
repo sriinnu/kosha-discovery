@@ -18,14 +18,14 @@ const models = (...entries: ReturnType<typeof model>[]) =>
 	Object.fromEntries(entries.map((entry) => [entry.id, entry]));
 
 const CATALOG = {
-	opencode: {
-		id: "opencode",
-		name: "OpenCode",
-		api: "https://opencode.ai/inference/openai/v1",
-		env: ["OPENCODE_API_KEY"],
+	"fixture-host": {
+		id: "fixture-host",
+		name: "Fixture Host",
+		api: "https://fixture-host.invalid/inference/openai/v1",
+		env: ["FIXTURE_HOST_API_KEY"],
 		models: models(model("beam-free", 0, 0), model("pulse-alpha-free", 0, 0), model("catalog-cheap", 0.001, 0.001)),
 	},
-	"opencode-go": { id: "opencode-go", name: "OpenCode Go", models: models(model("kimi-k3.1-pro", 2, 10)) },
+	"fixture-paid": { id: "fixture-paid", name: "Fixture Paid", models: models(model("kimi-k3.1-pro", 2, 10)) },
 	"zai-coding-plan": { id: "zai-coding-plan", name: "Z.AI Coding Plan", models: models(model("glm-plan", 0, 0)) },
 	gitlab: { id: "gitlab", name: "GitLab", models: models(model("duo-chat-fable-5", 0, 0)) },
 	"brand-new-host": { id: "brand-new-host", name: "Brand New", models: models(model("shared-model", 0.01, 0.01)) },
@@ -91,33 +91,33 @@ describe("catalog-only providers", () => {
 
 	it("saves an unmapped provider's models, free and paid, to their own file", async () => {
 		const { catalogOnly } = await discovered();
-		for (const key of ["opencode:beam-free", "opencode:pulse-alpha-free"]) {
+		for (const key of ["fixture-host:beam-free", "fixture-host:pulse-alpha-free"]) {
 			expect(row(catalogOnly?.models, key)?.pricing).toMatchObject({ inputPerMillion: 0, outputPerMillion: 0 });
 			expect(row(catalogOnly?.models, key)?.capabilities).toContain("free_tier");
 		}
-		expect(row(catalogOnly?.models, "opencode-go:kimi-k3.1-pro")?.pricing).toMatchObject({
+		expect(row(catalogOnly?.models, "fixture-paid:kimi-k3.1-pro")?.pricing).toMatchObject({
 			inputPerMillion: 2,
 			outputPerMillion: 10,
 		});
-		expect(row(catalogOnly?.models, "opencode:beam-free")?.canonicalProviderId).toBe("models.dev");
+		expect(row(catalogOnly?.models, "fixture-host:beam-free")?.canonicalProviderId).toBe("models.dev");
 	});
 
 	it("keeps every row out of the registry, the cache and the runtime", async () => {
 		const { registry, manifest, home } = await discovered();
 		const providers = new Set(manifest?.models.map((m) => m.providerId));
-		for (const hidden of ["opencode", "opencode-go", "zai-coding-plan", "gitlab", "brand-new-host"]) {
+		for (const hidden of ["fixture-host", "fixture-paid", "zai-coding-plan", "gitlab", "brand-new-host"]) {
 			expect(providers).not.toContain(hidden);
 			expect(registry.models({ provider: hidden })).toEqual([]);
 		}
 		const cacheFiles = readdirSync(join(home, "cache"));
-		expect(cacheFiles.some((name) => /opencode|gitlab|brand-new-host|coding-plan/.test(name))).toBe(false);
+		expect(cacheFiles.some((name) => /fixture-host|gitlab|brand-new-host|coding-plan/.test(name))).toBe(false);
 		for (const name of cacheFiles) {
 			expect(readFileSync(join(home, "cache", name), "utf-8")).not.toContain("beam-free");
 		}
 		expect(registry.model("catalog-cheap")).toBeUndefined();
 		expect(registry.model("shared-model")?.provider).toBe("deepseek");
 		const cheapest = registry.cheapestModels({ limit: 500, includeUnpriced: true });
-		expect(cheapest.matches.map((m) => m.model.provider)).not.toContain("opencode");
+		expect(cheapest.matches.map((m) => m.model.provider)).not.toContain("fixture-host");
 	});
 
 	it("doesn't read a subscription plan's $0 as free", async () => {
@@ -146,17 +146,17 @@ describe("catalog-only providers", () => {
 	it("doesn't duplicate a slug a real provider claims", async () => {
 		const { catalogOnly } = await discovered();
 		const providers = new Set(catalogOnly?.models.map((m) => m.providerId));
-		for (const claimed of ["openrouter", "nvidia", "deepseek"]) expect(providers).not.toContain(claimed);
+		for (const claimed of ["openrouter", "nvidia", "deepseek", "opencode"]) expect(providers).not.toContain(claimed);
 	});
 
 	it("holds a bad publish in this file too, not only in the registry", async () => {
 		const first = await discovered();
 		resetModelsDevCatalogCache();
 		const poisoned = structuredClone(CATALOG);
-		poisoned["opencode-go"].models["kimi-k3.1-pro"].cost = { input: 200, output: 1000 };
+		poisoned["fixture-paid"].models["kimi-k3.1-pro"].cost = { input: 200, output: 1000 };
 		stubFetch(() => new Response(JSON.stringify(poisoned)));
 		const { catalogOnly } = await discovered(first.home);
-		const held = row(catalogOnly?.models, "opencode-go:kimi-k3.1-pro");
+		const held = row(catalogOnly?.models, "fixture-paid:kimi-k3.1-pro");
 		expect(held?.pricing).toMatchObject({ inputPerMillion: 2, outputPerMillion: 10 });
 		expect(held?.rawCapabilities).toContain("pricing_quarantined");
 	});

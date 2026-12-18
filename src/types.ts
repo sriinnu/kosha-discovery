@@ -635,6 +635,7 @@ export interface CheapestModelOptions extends RoleQueryOptions {
 
 /** Why a route can't be called now. */
 export type UncallableReason =
+	| "unsupported-wire"
 	/** The provider needs a key and none was found. */
 	| "no-key"
 	/** A key was found, and the provider refused it on the last discovery. */

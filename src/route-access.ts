@@ -13,6 +13,12 @@ import { getProviderDescriptor, providerExecutionCredentialRequired } from "./pr
 import type { RegistryState } from "./registry-state.js";
 import type { ModelCard, ProviderInfo, RouteAccess } from "./types.js";
 
+/** OpenCode publishes multiple incompatible protocols on one listing. */
+export function supportsProxyWire(model: Pick<ModelCard, "provider" | "rawCapabilities">): boolean {
+	return (model.provider !== "opencode" && model.provider !== "opencode-go") ||
+		model.rawCapabilities?.includes("opencode:chat-completions") === true;
+}
+
 /**
  * Access for one provider, from its discovery result.
  *
@@ -21,7 +27,7 @@ import type { ModelCard, ProviderInfo, RouteAccess } from "./types.js";
  * A Claude subscription OAuth token resolves as a credential, but it is for
  * Claude's own apps and is never sent on an API call.
  */
-export function providerAccess(providerId: string, provider: ProviderInfo | undefined): RouteAccess {
+export function providerAccess(providerId: string, provider: ProviderInfo | undefined, model?: Pick<ModelCard, "rawCapabilities">): RouteAccess {
 	const credentialSource = provider?.credentialSource ?? "none";
 	const descriptor = getProviderDescriptor(providerId);
 	// No descriptor: kosha can't say what it needs, and the proxy has always
@@ -53,6 +59,12 @@ export function providerAccess(providerId: string, provider: ProviderInfo | unde
 	// The key is only proven when the live list answered with it and the list
 	// needs a key: OpenRouter and Vercel list publicly, so a junk key passes
 	// there. A seed-only provider, or a list from the catalog, never tested it.
+	if (providerId === "opencode" || providerId === "opencode-go") {
+		if (model && !supportsProxyWire({ provider: providerId, rawCapabilities: model.rawCapabilities })) {
+			return { callable: false, credentialSource, keyVerified: false, uncallableReason: "unsupported-wire" };
+		}
+		return { callable: true, credentialSource, keyVerified: false };
+	}
 	const keyVerified =
 		!degraded && descriptor?.credentialRequired === true && provider.models.some((model) => model.source === "api");
 	return { callable: true, credentialSource, keyVerified };
@@ -73,8 +85,8 @@ function isKeyRefusal(reason: string): boolean {
 }
 
 /** Access for the provider serving `model`. */
-export function registryRouteAccess(state: RegistryState, model: Pick<ModelCard, "provider">): RouteAccess {
-	return providerAccess(model.provider, state.providerMap.get(model.provider));
+export function registryRouteAccess(state: RegistryState, model: Pick<ModelCard, "provider" | "rawCapabilities">): RouteAccess {
+	return providerAccess(model.provider, state.providerMap.get(model.provider), model);
 }
 
 /**
@@ -86,6 +98,8 @@ export function routeAccessHint(providerId: string, access: RouteAccess): string
 	const envVars = getProviderDescriptor(providerId)?.credentialEnvVars ?? [];
 	const setKey = envVars.length > 0 ? `set ${envVars.join(" or ")}` : "configure a key";
 	switch (access.uncallableReason) {
+		case "unsupported-wire":
+			return `${providerId} does not advertise Chat Completions for this model.`;
 		case "key-refused":
 			return `${providerId} refused the key on the last discovery: replace it (${setKey}), then refresh.`;
 		case "subscription-oauth":

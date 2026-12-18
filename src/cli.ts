@@ -194,6 +194,13 @@ async function main(): Promise<void> {
 		return;
 	}
 
+	if (command === "opencode") {
+		const { listOpenCodeModels } = await import("./opencode-cli.js");
+		const rows = await listOpenCodeModels();
+		console.log(flags.json ? JSON.stringify(rows, null, 2) : rows.map(row => `${row.providerId}/${row.modelId}`).join("\n"));
+		return;
+	}
+
 	// The serve command does not need the registry pre-loaded
 	if (command === "serve") {
 		await cmdServe(flags);
