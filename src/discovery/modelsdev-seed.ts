@@ -59,6 +59,7 @@ const PROVIDER_SLUG_ALIASES: Record<string, readonly string[]> = {
 	perplexity: ["perplexity"],
 	cerebras: ["cerebras"],
 	deepinfra: ["deepinfra"],
+	kunavo: ["kunavo"],
 	xai: ["xai"],
 	nvidia: ["nvidia"],
 	// GLM is published under the `zhipuai` slug; without this the keyless
