@@ -13,6 +13,10 @@ is tracked separately via `DISCOVERY_SCHEMA_VERSION` (v1 as of 0.8.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Discovery** — models.dev prices now use the published context thresholds, including multiple bands and their explicit cache-write prices. The legacy 200K rate is used only when no usable context tier exists.
+
 ## [1.18.3] — 2026-12-15
 
 ### Fixed

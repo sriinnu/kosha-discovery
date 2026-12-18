@@ -38,6 +38,10 @@ curl http://localhost:3000/api/models?provider=anthropic&mode=chat
 }
 ```
 
+For long prompts, an entry in `pricing.bands` can include a flat
+`cacheWritePerMillion` rate. Lifetime-specific `cacheWrites` take precedence.
+Without either, kosha scales the base write rate by the input price ratio.
+
 ### `GET /api/models/cheapest`
 
 Rank the cheapest eligible models for a role/capability.

@@ -47,8 +47,16 @@ export interface ModelsDevCost {
 	output?: number;
 	cache_read?: number;
 	cache_write?: number;
+	/** Explicit context thresholds supersede the compatibility mirror below. */
+	tiers?: Array<{
+		tier?: { type?: string; size?: number };
+		input?: number;
+		output?: number;
+		cache_read?: number;
+		cache_write?: number;
+	}>;
 	/** Per-million tokens for >200K-context billing tier (OpenAI long-context tier). */
-	context_over_200k?: { input?: number; output?: number; cache_read?: number };
+	context_over_200k?: { input?: number; output?: number; cache_read?: number; cache_write?: number };
 	/** Per-million tokens for batch API tier. */
 	batch?: { input?: number; output?: number };
 }
