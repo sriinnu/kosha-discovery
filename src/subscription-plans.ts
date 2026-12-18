@@ -65,6 +65,16 @@ export const KIMI_CODE_KEY_PREFIX = "sk-kimi-";
 
 export const SUBSCRIPTION_PLANS: readonly SubscriptionPlan[] = [
 	{
+		providerId: "opencode-go",
+		name: "OpenCode Go",
+		family: "opencode",
+		baseUrl: "https://opencode.ai/inference/go/openai/v1",
+		dedicatedEnvVars: ["OPENCODE_GO_API_KEY"],
+		sharedEnvVars: [],
+		listing: "open",
+		defaultOrigin: "opencode",
+	},
+	{
 		providerId: "alibaba-token-plan",
 		name: "Alibaba Token Plan",
 		family: "alibaba",

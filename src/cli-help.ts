@@ -176,6 +176,7 @@ ${c(MAGENTA, "  \u255A\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u25
 
     ${c(CYAN, "kosha discover")}       Scan all providers for models
     ${c(CYAN, "kosha enrich")}         Update pricing from LiteLLM without re-discovery
+    ${c(CYAN, "kosha opencode")}       List local OpenCode CLI models [--json]
     ${c(CYAN, "kosha list")}           List all discovered models
     ${c(CYAN, "kosha search")} ${c(DIM, "<q>")}     Search by name or ID
     ${c(CYAN, "kosha model")} ${c(DIM, "<id>")}     Detailed info for one model

@@ -5,6 +5,7 @@ export { OllamaDiscoverer } from "./ollama.js";
 export { LlamaCppDiscoverer } from "./llama-cpp.js";
 export { LmStudioDiscoverer } from "./lmstudio.js";
 export { VllmDiscoverer } from "./vllm.js";
+export { OpenCodeDiscoverer } from "./opencode.js";
 export { OpenRouterDiscoverer } from "./openrouter.js";
 export { VercelAIGatewayDiscoverer } from "./vercel.js";
 export { BedrockDiscoverer, inferOriginFromBedrockId } from "./bedrock.js";
@@ -49,6 +50,7 @@ import { LmStudioDiscoverer } from "./lmstudio.js";
 import { OllamaDiscoverer } from "./ollama.js";
 import { VllmDiscoverer } from "./vllm.js";
 import { OpenAIDiscoverer } from "./openai.js";
+import { OpenCodeDiscoverer } from "./opencode.js";
 import { OpenRouterDiscoverer } from "./openrouter.js";
 import { VercelAIGatewayDiscoverer } from "./vercel.js";
 import { PerplexityDiscoverer } from "./perplexity.js";
@@ -109,6 +111,9 @@ const DISCOVERER_REGISTRY: Record<string, DiscovererFactory> = {
 			(baseUrl) => new GenericOpenAICompatibleDiscoverer(spec, baseUrl),
 		]),
 	),
+	// Go uses the same multi-protocol catalog as Zen, overriding the generic plan factory.
+	opencode: () => new OpenCodeDiscoverer("opencode"),
+	"opencode-go": () => new OpenCodeDiscoverer("opencode-go"),
 };
 
 /**

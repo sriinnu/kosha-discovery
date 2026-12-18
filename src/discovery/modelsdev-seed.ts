@@ -41,6 +41,7 @@ const MAX_ID_LENGTH = 256;
 const PROVIDER_SLUG_ALIASES: Record<string, readonly string[]> = {
 	anthropic: ["anthropic"],
 	openai: ["openai"],
+	opencode: ["opencode"],
 	google: ["google"],
 	deepseek: ["deepseek"],
 	zai: ["zai"],

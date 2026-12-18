@@ -359,10 +359,10 @@ export class ModelRegistry {
 	 * Whether you can call routes on this provider now: a key it accepted,
 	 * or no key needed and it answered. Takes a provider ID or a model card.
 	 */
-	routeAccess(target: string | Pick<ModelCard, "provider">): RouteAccess {
+	routeAccess(target: string | Pick<ModelCard, "provider" | "rawCapabilities">): RouteAccess {
 		const id = typeof target === "string" ? target : target.provider;
 		const providerId = normalizeProviderId(id) ?? id;
-		return providerAccess(providerId, this.providerMap.get(providerId));
+		return providerAccess(providerId, this.providerMap.get(providerId), typeof target === "string" ? undefined : target);
 	}
 
 	/** Return a single provider by canonical or alias provider ID. */
