@@ -16,6 +16,7 @@ export { FireworksDiscoverer } from "./fireworks.js";
 export { GroqDiscoverer } from "./groq.js";
 export { MistralDiscoverer } from "./mistral.js";
 export { DeepInfraDiscoverer } from "./deepinfra.js";
+export { KunavoDiscoverer } from "./kunavo.js";
 export { CohereDiscoverer } from "./cohere.js";
 export { CerebrasDiscoverer } from "./cerebras.js";
 export { PerplexityDiscoverer } from "./perplexity.js";
@@ -38,6 +39,7 @@ import type { ProviderDiscoverer } from "../types.js";
 import { AnthropicDiscoverer } from "./anthropic.js";
 import { BedrockDiscoverer } from "./bedrock.js";
 import { CerebrasDiscoverer } from "./cerebras.js";
+import { KunavoDiscoverer } from "./kunavo.js";
 import { CohereDiscoverer } from "./cohere.js";
 import { DeepInfraDiscoverer } from "./deepinfra.js";
 import { FireworksDiscoverer } from "./fireworks.js";
@@ -92,6 +94,7 @@ const DISCOVERER_REGISTRY: Record<string, DiscovererFactory> = {
 	groq: () => new GroqDiscoverer(),
 	mistral: () => new MistralDiscoverer(),
 	deepinfra: () => new DeepInfraDiscoverer(),
+	kunavo: () => new KunavoDiscoverer(),
 	cohere: () => new CohereDiscoverer(),
 	cerebras: () => new CerebrasDiscoverer(),
 	perplexity: () => new PerplexityDiscoverer(),

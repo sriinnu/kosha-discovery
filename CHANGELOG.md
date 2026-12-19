@@ -13,6 +13,10 @@ is tracked separately via `DISCOVERY_SCHEMA_VERSION` (v1 as of 0.8.0).
 
 ## [Unreleased]
 
+### Added
+
+- **Discovery** — Kunavo chat models from the authenticated catalog or models.dev when no key is configured.
+
 ## [1.19.0] — 2026-12-18
 
 ### Added

@@ -264,6 +264,7 @@ a provider off doesn't drop the key `~/.kosharc.json` gave it.
 | Provider | Env vars (first match wins) | Notes |
 |---|---|---|
 | `xai` | `XAI_API_KEY`, `GROK_API_KEY` | Direct Grok access at `api.x.ai/v1`. |
+| `kunavo` | `KUNAVO_API_KEY` | Use an [inference key](https://kunavo.com/docs/quickstart) for live discovery. Chat models only. Without a key, discovery uses models.dev. |
 | `typesafe` | `TYPESAFE_API_KEY`, `JEV_API_KEY` | The SDK reads `TYPESAFE_API_KEY`; the key is often stored under the model's name, so both work. |
 | `thinkingmachines` | `TINKER_API_KEY`, `THINKINGMACHINES_API_KEY` | Discovery is catalog-only — Tinker publishes no model-list endpoint. |
 | `alibaba` | `DASHSCOPE_API_KEY`, `ALIBABA_API_KEY`, `QWEN_API_KEY` | International host (`dashscope-intl`). |
