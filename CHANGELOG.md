@@ -13,9 +13,18 @@ is tracked separately via `DISCOVERY_SCHEMA_VERSION` (v1 as of 0.8.0).
 
 ## [Unreleased]
 
+## [1.20.0] — 2026-12-25
+
 ### Added
 
-- **Discovery** — Kunavo chat models from the authenticated catalog or models.dev when no key is configured.
+- **Discovery** — Kunavo chat models from the authenticated catalog or models.dev when no key is configured (#138).
+- **Off-peak plan discount schedules & `kosha:plan` routing** — Curated UTC quota discount schedules for Alibaba Token Plan (global & CN: `0.4×` night discount on `auto`, `qwen3.8-max`, `qwen3.8-flash`; `0.5×` off-peak on DeepSeek v4 models), Z.AI Coding Plan (`0.5×` outside Mon–Fri 14:00–18:00 UTC+8), Zhipu AI / BigModel Coding Plan (`0.5×` outside Mon–Fri 14:00–18:00 UTC+8), and MiniMax Token Plan (global & CN: `0.5×` daily 23:00–09:00 UTC+8 on `chat` `minimax-*` models). Kimi For Coding has no time-of-day discount and stays unscheduled. Adds `PlanDiscountSchedule` on `ModelCard` / `DiscoveryModelV1`, `CheapestModelOptions.at`, `kosha:plan[offpeak,...]` proxy routing, `kosha offpeak`, `Quota` column in `cheapest`, `Plan Discount:` lines in `model`, and MCP `kosha_offpeak_status` (plus `planDiscount` / `scheduleStatus` on sibling tools) (#144).
+
+### Fixed
+
+- **Alibaba Token Plan discovery** — Merged same-mode `models.dev` capabilities (`vision`, `reasoning`, `structured_output`) onto live plan cards while stripping `free_tier`, `catalog_only`, and `subscription_plan`; avoided duplicating generic `"audio"` with `speech_to_text`/`text_to_speech`; inherited `deprecationDate`, `replacedBy`, and `dimensions` without hiding live API cards; switched ASR matching to delimiter-bounded token check (#144).
+- **Schedule math & proxy routing** — Fixed midnight-wrapping UTC weekday evaluation, failed closed on invalid dates, guarded `MAX_DATE_MS` and subnormal multipliers, made `activePlanMultiplier()` O(1), added shared `resolvePaygScheduleDiscount()`, preserved explicit `provider/model` pinning across regions, skipped failing providers per request to avoid failover starvation across `MAX_FETCHES`, allowed live-verified prefix-exclusive shared plan keys (`sk-sp-`, `sk-kimi-`) under spend budgets, aligned `planRefusedSharedKey` across all 3 proxy handlers, and demoted deprecated plan models (#144).
+- **CLI & MCP** — Added `--mine`, `--include-unpriced`, `--ci`, and `--fail-on-warning` to `BOOLEAN_FLAGS`, fixed heterogeneous `peakWindows` formatting and table column widths, short-circuited `ensureDiscovered` on already-populated registries, and validated boolean arguments plus `accessFields` on `kosha_offpeak_status` (#144).
 
 ## [1.19.0] — 2026-12-18
 
