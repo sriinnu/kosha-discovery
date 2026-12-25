@@ -68,12 +68,23 @@ export {
 } from "./discovery-contract.js";
 export { inferParallelToolCalls, inferStructuredOutputModes, inferToolDialect } from "./model-features.js";
 export { extractModelVersion, extractOriginProvider, normalizeModelId } from "./normalize.js";
-export type { ResolvedPricing, ResolveOptions } from "./pricing-resolve.js";
+export type {
+	PaygScheduleStatus,
+	PlanDiscountStatus,
+	ResolvedPricing,
+	ResolveOptions,
+	ScheduleWindowStatus,
+} from "./pricing-resolve.js";
 export {
+	activePlanMultiplier,
 	isInPeakWindow,
+	nextScheduleTransition,
 	pricingAsOf,
 	pricingForSchedule,
+	resolvePaygScheduleDiscount,
+	resolvePlanDiscount,
 	resolvePricing,
+	resolveScheduleStatus,
 	writeRateFor,
 } from "./pricing-resolve.js";
 export type { ProviderDescriptor } from "./provider-catalog.js";
@@ -126,6 +137,7 @@ export type {
 	ModelRoleCard,
 	ModelRouteInfo,
 	ModelStatus,
+	PlanDiscountSchedule,
 	PricingBand,
 	PricingChange,
 	PricingCitation,
@@ -138,6 +150,7 @@ export type {
 	ProviderRoleInfo,
 	ProviderTransport,
 	RoleQueryOptions,
+	ScheduleWindow,
 	StructuredOutputMode,
 	ToolDialect,
 } from "./types.js";

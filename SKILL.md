@@ -68,7 +68,7 @@ const json = kosha.toJSON();                       // serializable state
 const restored = ModelRegistry.fromJSON(json);     // no network
 ```
 
-Other exports worth knowing: `DEFAULT_ALIASES`, `normalizeModelId`, `extractOriginProvider`, `inferToolDialect`, `inferStructuredOutputModes`, `parseClaudeGeneration` and the `claude*` predicates, `estimateRequestCost`, `actualCostFromUsage`, `readSpendForMonth`, `translateOpenAIToAnthropic`, `translateAnthropicStreamToOpenAI`. `@sriinnu/kosha-discovery/tally` is a zero-dependency token-usage + USD tally for browser and edge code.
+Other exports worth knowing: `DEFAULT_ALIASES`, `normalizeModelId`, `extractOriginProvider`, `inferToolDialect`, `inferStructuredOutputModes`, `parseClaudeGeneration` and the `claude*` predicates, `estimateRequestCost`, `actualCostFromUsage`, `readSpendForMonth`, `resolvePlanDiscount`, `resolvePaygScheduleDiscount`, `resolveScheduleStatus`, `activePlanMultiplier`, `nextScheduleTransition`, `translateOpenAIToAnthropic`, `translateAnthropicStreamToOpenAI`. `@sriinnu/kosha-discovery/tally` is a zero-dependency token-usage + USD tally for browser and edge code.
 
 ---
 
@@ -86,6 +86,7 @@ kosha roles [--role x]                  # provider → model → roles
 kosha capabilities                      # alias: caps
 kosha capable <capability> [--provider x] [--limit n]
 kosha cheapest [--role x] [--capability x] [--provider x] [--limit n] [--price-metric input|output|blended] [--include-unpriced] [--mine]
+kosha offpeak [--provider x] [--active] [--mine]   # active & upcoming off-peak discounts (plan & PAYG)
 kosha latest [--provider x]             # force-fetch the newest provider details and print them
 kosha refresh [--provider x]            # alias: update
 kosha enrich                            # re-run pricing enrichment on the cache
@@ -164,6 +165,7 @@ Both MCP tools return only routes you can call unless `include_uncallable: true`
 | `kosha_estimate_cost` | `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `service_tier` |
 | `kosha_pricing_anomalies` | `provider`, `limit` |
 | `kosha_list_providers` | `authenticated_only` |
+| `kosha_offpeak_status` | `provider`, `active_only`, `include_uncallable`, `limit` |
 | `kosha_refresh_registry` | `provider` |
 
 Also exposes MCP resources (`kosha://snapshot`, `kosha://providers`, `kosha://anomalies`). Tool execution failures come back as `isError: true` results; malformed JSON-RPC requests return `-32600`; unknown tools or bad arguments return `-32602`. Details: `docs/mcp.md`.
@@ -183,6 +185,7 @@ ModelCard {
   contextWindow: number;         // 1000000
   maxOutputTokens: number;       // 128000
   pricing?: ModelPricing;        // { inputPerMillion, outputPerMillion, cacheReadPerMillion?, cacheWritePerMillion?, batchInputPerMillion?, longContextInputPerMillion?, … } — USD per 1M tokens
+  planSchedule?: PlanDiscountSchedule; // optional off-peak quota discount schedule on subscription-plan models (Alibaba Token Plan, Z.AI, BigModel, MiniMax)
   pricingSource?: "provider-live" | "litellm" | "static-seed" | "missing";
   aliases: string[];             // ["sonnet", "sonnet-5.5"]
   status?: "active" | "preview" | "deprecated" | "retired";

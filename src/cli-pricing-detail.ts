@@ -6,8 +6,14 @@
  */
 
 import { formatPrice } from "./cli-format.js";
-import { isInPeakWindow } from "./pricing-resolve.js";
-import type { CacheWriteTier, ModelPricing, PricingBand, PricingSchedule } from "./types.js";
+import { isInPeakWindow, resolvePlanDiscount } from "./pricing-resolve.js";
+import type {
+	CacheWriteTier,
+	ModelPricing,
+	PlanDiscountSchedule,
+	PricingBand,
+	ScheduleWindow,
+} from "./types.js";
 
 export { formatPrice };
 
@@ -93,10 +99,69 @@ export function changeLines(pricing: ModelPricing): string[] {
 	});
 }
 
-function formatPeakWindows(windows: PricingSchedule["peakWindows"]): string {
-	return windows
-		.map((w) => `${String(w.startHourUtc).padStart(2, "0")}:00-${String(w.endHourUtc).padStart(2, "0")}:00 UTC`)
-		.join(", ");
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+/** Format a millisecond duration compactly (`6h 15m`, `45m`, `<1m`). */
+export function formatDurationCompact(ms: number): string {
+	if (!Number.isFinite(ms)) return "n/a";
+	const totalMinutes = Math.floor(Math.max(0, ms) / 60_000);
+	if (totalMinutes < 1) return "<1m";
+	const days = Math.floor(totalMinutes / 1_440);
+	const hours = Math.floor((totalMinutes % 1_440) / 60);
+	const minutes = totalMinutes % 60;
+	if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+	if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+	return `${minutes}m`;
+}
+
+/** Human-readable UTC weekday label (`daily`, `Mon-Fri`, `Sat-Sun`, or comma list). */
+export function formatScheduleDays(days: readonly number[]): string {
+	const unique = [...new Set(days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b);
+	if (unique.length === 7) return "daily";
+	if (unique.length === 5 && unique.every((d, i) => d === i + 1)) return "Mon-Fri";
+	if (unique.length === 2 && unique[0] === 0 && unique[1] === 6) return "Sat-Sun";
+	return unique.map((d) => DAY_NAMES[d] ?? String(d)).join(",");
+}
+
+function formatUtcClock(iso: string): string {
+	const d = new Date(iso);
+	return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC`;
+}
+
+function formatWindowRange(w: ScheduleWindow): string {
+	return `${String(w.startHourUtc).padStart(2, "0")}:00-${String(w.endHourUtc).padStart(2, "0")}:00 UTC`;
+}
+
+function formatPeakWindows(windows: readonly ScheduleWindow[]): string {
+	if (windows.length === 0) return "";
+	const dayLabels = windows.map((w) => formatScheduleDays(w.days));
+	const allSameDays = dayLabels.every((label) => label === dayLabels[0]);
+	if (allSameDays) {
+		return `${dayLabels[0]} ${windows.map(formatWindowRange).join(", ")}`;
+	}
+	return windows.map((w, i) => `${dayLabels[i]} ${formatWindowRange(w)}`).join(", ");
+}
+
+/** Off-peak quota discount summary for a subscription plan model. */
+export function planScheduleLine(schedule: PlanDiscountSchedule, now: Date | number = Date.now()): string {
+	const status = resolvePlanDiscount(schedule, now);
+	if (status.offPeakMultiplier >= 1 || status.offPeakDiscountPercent <= 0) {
+		return "no off-peak discount (1x quota)";
+	}
+	const peakPart =
+		schedule.peakWindows.length > 0 ? `; peak ${formatPeakWindows(schedule.peakWindows)}` : "";
+	if (status.isOffPeak) {
+		const untilPart =
+			status.msUntilTransition !== null && status.nextTransitionAt !== null
+				? `, ${formatDurationCompact(status.msUntilTransition)} left until ${formatUtcClock(status.nextTransitionAt)}`
+				: "";
+		return `${status.offPeakDiscountPercent}% off off-peak (${status.offPeakMultiplier}x quota, ${status.quotaStretch}x stretch; off-peak now${untilPart}${peakPart})`;
+	}
+	const inPart =
+		status.msUntilTransition !== null && status.nextTransitionAt !== null
+			? `, off-peak in ${formatDurationCompact(status.msUntilTransition)} at ${formatUtcClock(status.nextTransitionAt)}`
+			: "";
+	return `${status.offPeakDiscountPercent}% off off-peak (${status.offPeakMultiplier}x quota; peak now${inPart}${peakPart})`;
 }
 
 /** Off-peak rates and peak schedule, when the provider varies price by UTC hour. */
@@ -109,7 +174,7 @@ export function scheduleLine(pricing: ModelPricing, now: Date | number = Date.no
 		...(off.cacheReadPerMillion !== undefined ? [`${formatPrice(off.cacheReadPerMillion)} read`] : []),
 	].join(", ");
 	const status = isInPeakWindow(s, now) ? "peak now" : "off-peak now";
-	const windows = s.peakWindows.length > 0 ? `; peak Mon-Fri ${formatPeakWindows(s.peakWindows)}` : "";
+	const windows = s.peakWindows.length > 0 ? `; peak ${formatPeakWindows(s.peakWindows)}` : "";
 	return `${rates} per million tokens (${status}${windows})`;
 }
 

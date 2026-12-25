@@ -283,6 +283,7 @@ export function registrySerializeModel(state: RegistryState, model: ModelCard): 
 		deprecationDate: model.deprecationDate ?? null,
 		replacedBy: model.replacedBy ?? null,
 		releaseDate: model.releaseDate ?? null,
+		...(model.planSchedule ? { planSchedule: model.planSchedule } : {}),
 	};
 }
 

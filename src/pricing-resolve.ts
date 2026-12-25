@@ -10,7 +10,15 @@
  * @module
  */
 
-import type { CacheWriteTier, ModelPricing, PricingBand, PricingChange, PricingSchedule } from "./types.js";
+import type {
+	CacheWriteTier,
+	ModelCard,
+	ModelPricing,
+	PlanDiscountSchedule,
+	PricingBand,
+	PricingChange,
+	PricingSchedule,
+} from "./types.js";
 
 /** One hour, the lifetime `cacheWrite1hPerMillion` mirrors. */
 export const ONE_HOUR_TTL_SECONDS = 3600;
@@ -115,20 +123,211 @@ export function syncWriteMirrors<P extends ModelPricing>(pricing: P): P {
 	return out;
 }
 
-/** True when `at` falls inside one of `schedule.peakWindows` (UTC). */
-export function isInPeakWindow(schedule: PricingSchedule, at: Date | number = Date.now()): boolean {
+/** Status of a UTC time-of-day schedule at a specific instant. */
+export interface ScheduleWindowStatus {
+	/** True when `at` falls outside all `peakWindows`. */
+	isOffPeak: boolean;
+	/** ISO-8601 UTC timestamp of the next peak↔off-peak boundary, or null if constant all week. */
+	nextTransitionAt: string | null;
+	/** Milliseconds until `nextTransitionAt`, or null if constant all week. */
+	msUntilTransition: number | null;
+}
+
+/** Resolved quota/credit discount state for a subscription plan model. */
+export interface PlanDiscountStatus extends ScheduleWindowStatus {
+	/** Active quota/credit burn multiplier (`offPeakMultiplier` off-peak, `1` during peak). */
+	multiplier: number;
+	/** Active percentage reduction vs peak quota burn (e.g. `60` off-peak, `0` peak). */
+	discountPercent: number;
+	/** Effective quota stretch factor (`1 / multiplier`, rounded to 2 decimal places). */
+	quotaStretch: number;
+	/** Configured off-peak multiplier (sanitized to `1` if invalid). */
+	offPeakMultiplier: number;
+	/** Configured off-peak percentage reduction (e.g. `60` for `0.4`). */
+	offPeakDiscountPercent: number;
+	label?: string;
+	notes?: string;
+	source: string;
+}
+
+/** Resolved off-peak schedule discount info for a pay-as-you-go model. */
+export interface PaygScheduleStatus extends ScheduleWindowStatus {
+	/** Active input-rate (or output-rate fallback) multiplier in `(0, 1]`. */
+	multiplier: number;
+	/** Active percentage discount vs peak rate (e.g. `50` off-peak, `0` peak). */
+	discountPercent: number;
+	/** Off-peak multiplier in `(0, 1]` derived from non-negative finite rates. */
+	offPeakMultiplier: number;
+	/** Off-peak percentage discount vs peak rate (e.g. `50` for `0.5`). */
+	offPeakDiscountPercent: number;
+	peakPricing: {
+		inputPerMillion: number;
+		outputPerMillion: number;
+	};
+	offPeakPricing: PricingSchedule["offPeak"];
+	source: string;
+}
+
+const ONE_HOUR_MS = 3_600_000;
+const HOURS_PER_WEEK = 168;
+const MAX_DATE_MS = 8_640_000_000_000_000;
+
+function isValidScheduleWindow(w: unknown): w is PricingSchedule["peakWindows"][number] {
+	if (!w || typeof w !== "object") return false;
+	const candidate = w as PricingSchedule["peakWindows"][number];
+	return (
+		Array.isArray(candidate.days) &&
+		Number.isInteger(candidate.startHourUtc) &&
+		Number.isInteger(candidate.endHourUtc) &&
+		candidate.startHourUtc >= 0 &&
+		candidate.startHourUtc <= 23 &&
+		candidate.endHourUtc >= 0 &&
+		candidate.endHourUtc <= 24
+	);
+}
+
+function sanitizeOffPeakMultiplier(raw: unknown): number {
+	return typeof raw === "number" && Number.isFinite(raw) && raw > 0 && raw < 1 && Number.isFinite(1 / raw) ? raw : 1;
+}
+
+/** True when `at` falls inside one of `schedule.peakWindows` (UTC). Fails closed to peak on invalid dates. */
+export function isInPeakWindow(
+	schedule: Pick<PricingSchedule, "peakWindows">,
+	at: Date | number = Date.now(),
+): boolean {
+	if (!Array.isArray(schedule.peakWindows)) return false;
 	const d = typeof at === "number" ? new Date(at) : at;
+	const ms = d.getTime();
+	if (!Number.isFinite(ms)) return schedule.peakWindows.length > 0;
 	const day = d.getUTCDay();
 	const hour = d.getUTCHours();
 	for (const w of schedule.peakWindows) {
-		if (!w.days.includes(day)) continue;
+		if (!isValidScheduleWindow(w)) continue;
 		if (w.startHourUtc <= w.endHourUtc) {
-			if (hour >= w.startHourUtc && hour < w.endHourUtc) return true;
-		} else if (hour >= w.startHourUtc || hour < w.endHourUtc) {
-			return true;
+			if (w.days.includes(day) && hour >= w.startHourUtc && hour < w.endHourUtc) return true;
+		} else {
+			// Overnight wrap: pre-midnight belongs to `day`, post-midnight belongs to the previous UTC weekday.
+			const prevDay = (day + 6) % 7;
+			if ((w.days.includes(day) && hour >= w.startHourUtc) || (w.days.includes(prevDay) && hour < w.endHourUtc)) {
+				return true;
+			}
 		}
 	}
 	return false;
+}
+
+/**
+ * Find the next UTC hour boundary where peak↔off-peak state flips.
+ * Walks at most one full UTC week (168 hours); returns null if constant or invalid.
+ */
+export function nextScheduleTransition(
+	schedule: Pick<PricingSchedule, "peakWindows">,
+	at: Date | number = Date.now(),
+): Date | null {
+	const t = timeOf(at);
+	if (!Number.isFinite(t) || Math.abs(t) > MAX_DATE_MS || !Array.isArray(schedule.peakWindows)) return null;
+	const currentPeak = isInPeakWindow(schedule, t);
+	const firstBoundary = Math.floor(t / ONE_HOUR_MS) * ONE_HOUR_MS + ONE_HOUR_MS;
+	for (let step = 0; step < HOURS_PER_WEEK; step++) {
+		const probe = firstBoundary + step * ONE_HOUR_MS;
+		if (Math.abs(probe) > MAX_DATE_MS) return null;
+		if (isInPeakWindow(schedule, probe) !== currentPeak) return new Date(probe);
+	}
+	return null;
+}
+
+/** Compute whether a UTC schedule is currently off-peak and when it next flips. */
+export function resolveScheduleStatus(
+	schedule: Pick<PricingSchedule, "peakWindows">,
+	at: Date | number = Date.now(),
+): ScheduleWindowStatus {
+	const t = timeOf(at);
+	const isOffPeak = !isInPeakWindow(schedule, t);
+	const next = nextScheduleTransition(schedule, t);
+	return {
+		isOffPeak,
+		nextTransitionAt: next ? next.toISOString() : null,
+		msUntilTransition: next ? Math.max(0, next.getTime() - t) : null,
+	};
+}
+
+/**
+ * Resolve a plan model's active quota discount multiplier and transition time.
+ * Invalid multipliers outside `(0, 1)` (or sub-normal values yielding `Infinity` stretch) clamp safely to `1`.
+ */
+export function resolvePlanDiscount(
+	schedule: PlanDiscountSchedule,
+	at: Date | number = Date.now(),
+): PlanDiscountStatus {
+	const status = resolveScheduleStatus(schedule, at);
+	const validOffPeak = sanitizeOffPeakMultiplier(schedule.offPeakMultiplier);
+	const multiplier = validOffPeak < 1 && status.isOffPeak ? validOffPeak : 1;
+	return {
+		...status,
+		isOffPeak: validOffPeak < 1 ? status.isOffPeak : false,
+		multiplier,
+		discountPercent: Math.round((1 - multiplier) * 100),
+		quotaStretch: Number((1 / multiplier).toFixed(2)),
+		offPeakMultiplier: validOffPeak,
+		offPeakDiscountPercent: Math.round((1 - validOffPeak) * 100),
+		...(schedule.label !== undefined ? { label: schedule.label } : {}),
+		...(schedule.notes !== undefined ? { notes: schedule.notes } : {}),
+		source: schedule.source,
+	};
+}
+
+/**
+ * Active quota/credit burn multiplier for a model (`1` when unscheduled, invalid, or peak).
+ * O(1) — does not scan upcoming schedule transitions.
+ */
+export function activePlanMultiplier(
+	model: Pick<ModelCard, "planSchedule">,
+	at: Date | number = Date.now(),
+): number {
+	const schedule = model.planSchedule;
+	if (!schedule) return 1;
+	const validOffPeak = sanitizeOffPeakMultiplier(schedule.offPeakMultiplier);
+	if (validOffPeak >= 1) return 1;
+	return isInPeakWindow(schedule, at) ? 1 : validOffPeak;
+}
+
+/**
+ * Resolve a pay-as-you-go model's active off-peak pricing status after folding
+ * due dated changes (`pricingAsOf`). Returns null if the model has no schedule.
+ */
+export function resolvePaygScheduleDiscount(
+	pricing: ModelPricing,
+	at: Date | number = Date.now(),
+): PaygScheduleStatus | null {
+	const base = pricingAsOf(pricing, at);
+	const schedule = base.schedule;
+	if (!schedule) return null;
+	const status = resolveScheduleStatus(schedule, at);
+	const offPeak = schedule.offPeak;
+	let rawRatio = 1;
+	if (base.inputPerMillion > 0) {
+		if (Number.isFinite(offPeak.inputPerMillion) && offPeak.inputPerMillion >= 0) {
+			rawRatio = offPeak.inputPerMillion / base.inputPerMillion;
+		}
+	} else if (base.outputPerMillion > 0 && Number.isFinite(offPeak.outputPerMillion) && offPeak.outputPerMillion >= 0) {
+		rawRatio = offPeak.outputPerMillion / base.outputPerMillion;
+	}
+	const clampedOffPeak = Number.isFinite(rawRatio) && rawRatio > 0 && rawRatio < 1 ? rawRatio : 1;
+	const multiplier = clampedOffPeak < 1 && status.isOffPeak ? clampedOffPeak : 1;
+	return {
+		...status,
+		isOffPeak: clampedOffPeak < 1 ? status.isOffPeak : false,
+		multiplier: Number(multiplier.toFixed(2)),
+		discountPercent: Math.round((1 - multiplier) * 100),
+		offPeakMultiplier: Number(clampedOffPeak.toFixed(2)),
+		offPeakDiscountPercent: Math.round((1 - clampedOffPeak) * 100),
+		peakPricing: {
+			inputPerMillion: base.inputPerMillion,
+			outputPerMillion: base.outputPerMillion,
+		},
+		offPeakPricing: offPeak,
+		source: schedule.source,
+	};
 }
 
 /** Apply `schedule.offPeak` rates when `at` falls outside peak windows. */

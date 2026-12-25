@@ -547,5 +547,5 @@ export async function cmdServe(flags: Record<string, string | boolean>): Promise
 // ---------------------------------------------------------------------------
 
 export { cmdModel, cmdResolve, cmdRoutes } from "./cli-cmd-model.js";
-export { cmdCapabilities, cmdCapable, cmdCheapest, cmdRanked, cmdRoles } from "./cli-cmd-query.js";
+export { cmdCapabilities, cmdCapable, cmdCheapest, cmdOffpeak, cmdRanked, cmdRoles } from "./cli-cmd-query.js";
 export { showHelp, showSplash, showVersion } from "./cli-help.js";

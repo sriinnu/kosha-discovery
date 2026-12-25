@@ -17,7 +17,11 @@
 
 import { SUBSCRIPTION_PLANS } from "../subscription-plans.js";
 import type { CredentialResult, ModelCard, ModelMode } from "../types.js";
-import { SUBSCRIPTION_PLAN_CAPABILITY } from "./free-tier.js";
+import {
+	CATALOG_ONLY_CAPABILITY,
+	FREE_TIER_CAPABILITY,
+	SUBSCRIPTION_PLAN_CAPABILITY,
+} from "./free-tier.js";
 import {
 	type ModelClassification,
 	OpenAICompatibleDiscoverer,
@@ -167,16 +171,47 @@ export class GenericOpenAICompatibleDiscoverer extends OpenAICompatibleDiscovere
 		const byId = new Map(seeds.map((seed) => [seed.id, seed]));
 		return live.map((card) => {
 			const seed = byId.get(card.id);
-			const raw = card.rawCapabilities ?? card.capabilities;
+			const baseCapabilities = card.capabilities.filter(
+				(cap) =>
+					cap !== FREE_TIER_CAPABILITY &&
+					cap !== CATALOG_ONLY_CAPABILITY &&
+					cap !== SUBSCRIPTION_PLAN_CAPABILITY,
+			);
+			const hasSpecificAudio =
+				baseCapabilities.includes("speech_to_text") || baseCapabilities.includes("text_to_speech");
+			const seedCaps =
+				seed && seed.mode === card.mode
+					? seed.capabilities.filter(
+							(cap) =>
+								cap !== FREE_TIER_CAPABILITY &&
+								cap !== CATALOG_ONLY_CAPABILITY &&
+								cap !== SUBSCRIPTION_PLAN_CAPABILITY &&
+								!(hasSpecificAudio && cap === "audio"),
+						)
+					: [];
+			const capabilities = seedCaps.length > 0 ? [...new Set([...baseCapabilities, ...seedCaps])] : baseCapabilities;
+			const raw = (card.rawCapabilities ?? baseCapabilities).filter(
+				(cap) => cap !== FREE_TIER_CAPABILITY && cap !== CATALOG_ONLY_CAPABILITY,
+			);
+			const mergedRaw = [...new Set([...raw, ...seedCaps, SUBSCRIPTION_PLAN_CAPABILITY])];
+			const inheritStatus =
+				card.status === undefined && seed?.status !== undefined && !(card.source === "api" && seed.status === "retired")
+					? seed.status
+					: undefined;
 			const { pricing: _perToken, ...rest } = card;
 			return {
 				...rest,
 				name: seed?.name ?? card.name,
+				capabilities,
 				contextWindow: card.contextWindow || seed?.contextWindow || 0,
 				maxOutputTokens: card.maxOutputTokens || seed?.maxOutputTokens || 0,
 				...(card.maxInputTokens === undefined && seed?.maxInputTokens ? { maxInputTokens: seed.maxInputTokens } : {}),
+				...(card.dimensions === undefined && seed?.dimensions !== undefined ? { dimensions: seed.dimensions } : {}),
 				...(card.releaseDate === undefined && seed?.releaseDate ? { releaseDate: seed.releaseDate } : {}),
-				rawCapabilities: raw.includes(SUBSCRIPTION_PLAN_CAPABILITY) ? raw : [...raw, SUBSCRIPTION_PLAN_CAPABILITY],
+				...(card.deprecationDate === undefined && seed?.deprecationDate ? { deprecationDate: seed.deprecationDate } : {}),
+				...(card.replacedBy === undefined && seed?.replacedBy ? { replacedBy: seed.replacedBy } : {}),
+				...(inheritStatus !== undefined ? { status: inheritStatus } : {}),
+				rawCapabilities: mergedRaw,
 			};
 		});
 	}
@@ -272,7 +307,12 @@ export class GenericOpenAICompatibleDiscoverer extends OpenAICompatibleDiscovere
 			case "video":
 				return ["video_generation"];
 			case "audio":
-				if (lower.includes("whisper") || lower.includes("stt") || lower.includes("transcribe")) {
+				if (
+					lower.includes("whisper") ||
+					lower.includes("stt") ||
+					lower.includes("transcribe") ||
+					/(?:^|[-_/.:])asr(?:$|[-_/.:])/.test(lower)
+				) {
 					return ["speech_to_text"];
 				}
 				if (lower.includes("tts") || lower.includes("speech")) return ["text_to_speech"];

@@ -26,7 +26,7 @@ import {
 	renderTable,
 	YELLOW,
 } from "./cli-format.js";
-import { pricingDetail } from "./cli-pricing-detail.js";
+import { planScheduleLine, pricingDetail } from "./cli-pricing-detail.js";
 import { isPlanBilled } from "./discovery/free-tier.js";
 import { isRetired } from "./lifecycle.js";
 import { resolvePricing } from "./pricing-resolve.js";
@@ -98,6 +98,9 @@ export async function cmdModel(
 	// Cache pricing is optional — only displayed when the model has it
 	// Cache writes by lifetime, long-prompt bands, dated changes and the cited page.
 	const cacheStr = pricingDetail(model.pricing, (text) => text);
+	const planDiscountLine = model.planSchedule
+		? `\n${c(BOLD, "Plan Discount:")} ${planScheduleLine(model.planSchedule)}\n${c(BOLD, "Discount Source:")} ${model.planSchedule.source}${model.planSchedule.notes ? `\n${c(BOLD, "Discount Notes:")} ${model.planSchedule.notes}` : ""}`
+		: "";
 	const unitPricingStr = formatUnitPricingLines(model.pricing);
 	// Reasoning pricing is optional — shown when providers expose it.
 	const reasoningStr =
@@ -174,7 +177,7 @@ ${c(BOLD, "Aliases:")} ${model.aliases.length > 0 ? model.aliases.join(", ") : c
 ${c(BOLD, "Context Window:")} ${model.contextWindow > 0 ? `${formatNumber(model.contextWindow)} tokens` : c(DIM, model.source === "api" ? "unknown (the provider doesn't say, and no catalog lists it yet)" : "unknown")}
 ${c(BOLD, "Max Output:")} ${model.maxOutputTokens > 0 ? formatNumber(model.maxOutputTokens) + " tokens" : c(DIM, "unknown")}${model.dimensions ? `\n${c(BOLD, "Dimensions:")} ${formatNumber(model.dimensions)}` : ""}
 ${c(BOLD, "Capabilities:")} ${model.capabilities.join(", ")}${dialectLine}
-${c(BOLD, "Pricing:")} ${pricingStr}${cacheStr}${unitPricingStr}${reasoningStr}${batchStr}${serviceTiersStr}${originPricingStr}${provenanceLine}${priceWarningLine}${cacheBehaviorLine}
+${c(BOLD, "Pricing:")} ${pricingStr}${planDiscountLine}${cacheStr}${unitPricingStr}${reasoningStr}${batchStr}${serviceTiersStr}${originPricingStr}${provenanceLine}${priceWarningLine}${cacheBehaviorLine}
 ${c(BOLD, "Source:")} ${model.source}
 ${c(BOLD, "Released:")} ${model.releaseDate ?? c(DIM, "unknown (no catalog dates it yet)")}
 ${c(BOLD, "Discovered:")} ${formatTimestamp(model.discoveredAt)}

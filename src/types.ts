@@ -61,6 +61,16 @@ export interface ProviderCacheBehavior {
 	notes?: string;
 }
 
+/** A UTC time window when standard peak rates or quota burn apply. */
+export interface ScheduleWindow {
+	/** UTC weekdays, as `Date.getUTCDay()` numbers them (0 is Sunday). */
+	days: number[];
+	/** Inclusive UTC start hour (0..23). */
+	startHourUtc: number;
+	/** Exclusive UTC end hour (0..24; wraps past midnight when start > end). */
+	endHourUtc: number;
+}
+
 /**
  * A price that depends on when the request ran. The card's own rates are the
  * peak rates; `offPeak` replaces them at any time outside `peakWindows`.
@@ -73,13 +83,26 @@ export interface PricingSchedule {
 		cacheReadPerMillion?: number;
 	};
 	/** When the card's own rates apply. A window's end hour is exclusive. */
-	peakWindows: {
-		/** UTC weekdays, as `Date.getUTCDay()` numbers them (0 is Sunday). */
-		days: number[];
-		startHourUtc: number;
-		endHourUtc: number;
-	}[];
+	peakWindows: ScheduleWindow[];
 	/** Where these rates are published. */
+	source: string;
+}
+
+/**
+ * Time-based quota/credit discount schedule for a subscription plan model.
+ * The model carries no per-token USD price; outside `peakWindows`, requests
+ * consume `offPeakMultiplier` of the standard quota (e.g. `0.4` = 60% off).
+ */
+export interface PlanDiscountSchedule {
+	/** Quota/credit burn multiplier outside peak windows in (0, 1). */
+	offPeakMultiplier: number;
+	/** When standard 1.0x quota burn applies. End hour is exclusive. */
+	peakWindows: ScheduleWindow[];
+	/** Human-readable tier label (e.g. `"Night Discount (22:00-08:00 UTC+8)"`). */
+	label?: string;
+	/** Optional caveat for unmodelled rules (e.g. public holidays). */
+	notes?: string;
+	/** Official documentation URL where the schedule is published. */
 	source: string;
 }
 
@@ -539,6 +562,11 @@ export interface ModelCard {
 	 * a `releaseDate`. Never copied into `releaseDate`.
 	 */
 	firstSeenAt?: number;
+	/**
+	 * Optional time-based quota/credit discount schedule for subscription plan
+	 * models. Never sets `pricing` — plan models remain subscription-billed.
+	 */
+	planSchedule?: PlanDiscountSchedule;
 }
 
 /**
@@ -631,6 +659,8 @@ export interface CheapestModelOptions extends RoleQueryOptions {
 	 * `limit`. Default false: every route is listed, each marked `callable`.
 	 */
 	callableOnly?: boolean;
+	/** Timestamp used for time-of-day pricing and plan discount ranking (defaults to now). */
+	at?: Date | number;
 }
 
 /** Why a route can't be called now. */
@@ -696,7 +726,8 @@ export interface CheapestModelResult {
 	/**
 	 * Models a subscription plan pays for, matching the same filters. They have
 	 * no per-token price, so they are never in `matches` and never ranked as
-	 * free; sorted by provider then id, cut to the same `limit`.
+	 * free; sorted by active quota multiplier, then provider, then id, cut to
+	 * the same `limit`.
 	 */
 	includedInPlans: ModelCard[];
 }

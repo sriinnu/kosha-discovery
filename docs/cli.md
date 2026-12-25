@@ -14,7 +14,7 @@ COMMANDS
     --capability <cap>            Filter by capability (vision, function_calling, etc.)
   search <query>                Search models by name/ID (fuzzy match)
     --origin <name>               Restrict search to a specific origin provider
-  model <id|alias>              Show detailed info for one model
+  model <id|alias>              Show detailed info for one model (incl. Plan Discount lines)
   roles                         Show provider -> model -> roles matrix
     --role <role>                 Filter by task role (e.g. embeddings, image, tool_use)
     --provider <name>             Filter by serving-layer provider
@@ -38,9 +38,15 @@ COMMANDS
     --output-weight <n>           Weight for blended metric output price
     --include-unpriced            Include unpriced models after ranked matches
     --min-context <k>             Only models with at least k thousand tokens of context
+    --mine                        Only routes you can call
   ranked                        Routes in the order kosha:<strategy> tries them
     --strategy <name>             cheapest | fastest | reliable | balanced (default cheapest)
     --min-context <k>             Only models with at least k thousand tokens of context
+    --mine                        Only routes you can call
+  offpeak                       Active and upcoming off-peak discounts (plan & PAYG)
+    --provider <name>             Filter by serving-layer provider
+    --active                      Only models currently in an off-peak discount window
+    --mine                        Only routes you can call
   routes <id|alias>             Show all provider routes for a model
   providers                     List all providers and their status
   resolve <alias>               Resolve an alias to canonical model ID

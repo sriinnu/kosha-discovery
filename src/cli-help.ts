@@ -62,6 +62,10 @@ ${c(BOLD, "COMMANDS")}
     --strategy <name>             cheapest | fastest | reliable | balanced (default cheapest)
     --min-context <k>             Only models with at least k thousand tokens of context
     --mine                        Only routes you can call
+  ${c(CYAN, "offpeak")}                       Active and upcoming off-peak discounts (plan & PAYG)
+    --provider <name>             Filter by serving-layer provider
+    --active                      Only models currently in an off-peak discount window
+    --mine                        Only routes you can call
   ${c(CYAN, "routes")} <id|alias>             Show all provider routes for a model
   ${c(CYAN, "providers")}                     List all providers and their status
   ${c(CYAN, "resolve")} <alias>               Resolve an alias to canonical model ID
@@ -126,6 +130,7 @@ ${c(BOLD, "EXAMPLES")}
   ${c(DIM, "$")} kosha capable vision
   ${c(DIM, "$")} kosha capable embeddings --limit 5
   ${c(DIM, "$")} kosha cheapest --role image --limit 3
+  ${c(DIM, "$")} kosha offpeak --active
   ${c(DIM, "$")} kosha routes claude-opus-4-8
   ${c(DIM, "$")} kosha routes gpt-4o --json
   ${c(DIM, "$")} kosha providers

@@ -9,6 +9,8 @@
  *   "kosha:cheapest[tool_use]"      — cheapest with that capability
  *   "kosha:cheapest[128k,vision]"   — cheapest with min context + capability
  *   "kosha:cheapest[provider:groq]" — cheapest on a specific provider
+ *   "kosha:plan"                    — subscription-plan route (deepest off-peak discount first)
+ *   "kosha:plan[offpeak,reasoning]" — only plan routes currently in an off-peak discount window
  *
  * Filters inside brackets are comma-separated and combinable:
  *   <capability>   any tag in the model card (tool_use, vision, code, …)
@@ -56,7 +58,7 @@ import {
 import { isPlanBilled } from "./discovery/free-tier.js";
 import { isRetired } from "./lifecycle.js";
 import { isUnverifiedZeroPrice } from "./price-trust.js";
-import { resolvePricing } from "./pricing-resolve.js";
+import { activePlanMultiplier, resolvePricing } from "./pricing-resolve.js";
 import {
 	getProviderDescriptor,
 	listProviderDescriptors,
@@ -66,7 +68,7 @@ import type { ModelRegistry } from "./registry.js";
 import { parseRouteStrategy, type RouteStrategy } from "./registry-routing.js";
 import { fallbackRegistryCredential, getRegistryCredentialResolver } from "./registry-runtime.js";
 import { redactSecrets } from "./security.js";
-import type { ModelCard, ModelMode } from "./types.js";
+import type { CredentialResult, ModelCard, ModelMode } from "./types.js";
 import {
 	type AnthropicMessagesResponse,
 	type AnthropicUsage,
@@ -209,6 +211,10 @@ const TRANSLATABLE_WIRE = new Set(["anthropic"]);
 interface KoshaHint {
 	/** Selection strategy: cheapest | fastest | reliable | balanced. */
 	strategy: RouteStrategy;
+	/** True for `kosha:plan[...]` — restricts to subscription-plan models ranked by active quota multiplier. */
+	planOnly?: boolean;
+	/** True when `offpeak` / `off-peak` filter is present on `kosha:plan[...]`. */
+	offPeakOnly?: boolean;
 	capability?: string;
 	capabilities: string[];
 	minContext?: number;
@@ -221,12 +227,13 @@ const KOSHA_PREFIX = "kosha:";
 const MAX_MODEL_FIELD_LENGTH = 256;
 
 /**
- * Parse a `kosha:<strategy>[filters]` selector. Returns null when the model
- * string is not a kosha selector or names an unknown strategy (the caller
- * then falls through to direct model/alias resolution).
+ * Parse a `kosha:<strategy>[filters]` or `kosha:plan[filters]` selector.
+ * Returns null when the model string is not a kosha selector or names an
+ * unknown strategy (the caller then falls through to direct model/alias resolution).
  *
  * Examples: `kosha:cheapest`, `kosha:fastest[tool_use,128k]`,
- * `kosha:cheapest[vision,tool_use,128k]`, `kosha:reliable[provider:groq]`.
+ * `kosha:cheapest[vision,tool_use,128k]`, `kosha:reliable[provider:groq]`,
+ * `kosha:plan`, `kosha:plan[offpeak,reasoning]`.
  */
 function parseKoshaHint(model: string): KoshaHint | null {
 	if (!model.startsWith(KOSHA_PREFIX)) return null;
@@ -234,28 +241,62 @@ function parseKoshaHint(model: string): KoshaHint | null {
 	// indexOf, not /\[([^\]]*)\]/: that regex rescans the tail from every `[`
 	// when no `]` follows, which is quadratic on a caller-supplied string.
 	const open = rest.indexOf("[");
-	const close = open === -1 ? -1 : rest.indexOf("]", open + 1);
-	const filters = close === -1 ? null : rest.slice(open + 1, close);
+	let close = -1;
+	let filters: string | null = null;
+	if (open !== -1) {
+		close = rest.indexOf("]", open + 1);
+		if (close === -1 || rest.slice(close + 1).trim() !== "") return null;
+		filters = rest.slice(open + 1, close);
+	}
 	const head = (filters !== null ? rest.slice(0, open) : rest).trim();
-	const strategy = parseRouteStrategy(head);
+	const isPlan = head.toLowerCase() === "plan";
+	const strategy = isPlan ? "cheapest" : parseRouteStrategy(head);
 	if (!strategy) return null;
 
-	const hint: KoshaHint = { strategy, capabilities: [] };
+	const hint: KoshaHint = { strategy, capabilities: [], ...(isPlan ? { planOnly: true } : {}) };
 	if (filters === null) return hint;
 	for (const part of filters
 		.split(",")
 		.map((s) => s.trim())
 		.filter(Boolean)) {
 		if (part.startsWith("provider:")) {
-			hint.provider = part.slice("provider:".length);
+			const provider = part.slice("provider:".length).trim();
+			if (!provider) return null;
+			hint.provider = provider;
 		} else if (/^\d+k$/i.test(part)) {
 			hint.minContext = Number.parseInt(part, 10) * 1_000;
+		} else if (isPlan && (part.toLowerCase() === "offpeak" || part.toLowerCase() === "off-peak")) {
+			hint.offPeakOnly = true;
 		} else {
 			hint.capabilities.push(part);
 		}
 	}
 	if (hint.capabilities.length > 0) hint.capability = hint.capabilities[0];
 	return hint;
+}
+
+/**
+ * True when a request on a plan model is guaranteed to bill the subscription
+ * rather than a pay-as-you-go account sharing the same env var.
+ *
+ * Prefix-exclusive plan keys (e.g. Alibaba `sk-sp-`, Kimi `sk-kimi-`) cannot
+ * authenticate against pay-as-you-go hosts, so once discovery verified the key
+ * live (`authenticated === true`), it is safe under a spend budget even when
+ * stored in a shared env var like `QWEN_API_KEY`.
+ */
+function isEffectivePlanBilled(
+	registry: ModelRegistry,
+	model: ModelCard,
+	credential: CredentialResult,
+): boolean {
+	if (!isPlanBilled(model)) return false;
+	if (credential.shared !== true) return true;
+	const descriptor = getProviderDescriptor(model.provider);
+	return (
+		descriptor?.subscriptionPlan === true &&
+		Boolean(descriptor.credentialKeyPrefix?.require) &&
+		registry.provider(model.provider)?.authenticated === true
+	);
 }
 
 // ---------------------------------------------------------------------------
@@ -311,6 +352,34 @@ function resolveProxyCandidates(
 	extraWhere?: (model: ModelCard) => boolean,
 ): ModelCard[] {
 	const hint = parseKoshaHint(requested);
+	const now = Date.now();
+	if (hint?.planOnly) {
+		const planMatches = registry
+			.models({ mode, provider: hint.provider })
+			.filter(
+				(model) =>
+					isPlanBilled(model) &&
+					isRouteForwardableForMode(model, mode) &&
+					!isRetired(model) &&
+					(hint.minContext === undefined || model.contextWindow >= hint.minContext) &&
+					hint.capabilities.every((cap) => registry.modelSupportsRole(model, cap)) &&
+					(!hint.offPeakOnly || activePlanMultiplier(model, now) < 1) &&
+					(extraWhere ? extraWhere(model) : true),
+			);
+		const byPlanValue = (a: ModelCard, b: ModelCard): number =>
+			Number(a.status === "deprecated") - Number(b.status === "deprecated") ||
+			activePlanMultiplier(a, now) - activePlanMultiplier(b, now) ||
+			b.contextWindow - a.contextWindow ||
+			a.provider.localeCompare(b.provider) ||
+			a.id.localeCompare(b.id);
+		const exec = planMatches.filter((m) => isExecutableRoute(registry, m)).sort(byPlanValue);
+		const nonExec = planMatches.filter((m) => !isExecutableRoute(registry, m)).sort(byPlanValue);
+		const splitHealth = (list: ModelCard[]): ModelCard[] => [
+			...list.filter((m) => registry.providerRouteHealth(m.provider).breakerState !== "open"),
+			...list.filter((m) => registry.providerRouteHealth(m.provider).breakerState === "open"),
+		];
+		return dedupeModels([...splitHealth(exec), ...splitHealth(nonExec)]);
+	}
 	if (hint !== null) {
 		const extraCaps = hint.capabilities.slice(1);
 		const matchesExtra = (model: ModelCard): boolean =>
@@ -369,12 +438,33 @@ function resolveProxyCandidates(
 	// models, `kosha:cheapest` keeps plans after priced routes, since plans
 	// carry no price to rank by.)
 	const matchesFilter = (m: ModelCard): boolean =>
-		(mode === "embedding" ? isRouteForwardableForMode(m, mode) : isRouteForwardableForMode(m, mode)) &&
-		(extraWhere ? extraWhere(m) : true);
-	const candidates = (primary ? [primary, ...routes] : routes).filter(matchesFilter);
-	for (const route of candidates) {
-		if (isPlanBilled(route) && isExecutableRoute(registry, route)) ordered.push(route);
-	}
+		isRouteForwardableForMode(m, mode) && (extraWhere ? extraWhere(m) : true);
+	const candidates = dedupeModels((primary ? [primary, ...routes] : routes).filter(matchesFilter));
+	const explicitProviderPin = (() => {
+		if (!primary || !requested.includes("/")) return false;
+		const prefix = requested.slice(0, requested.indexOf("/")).trim().toLowerCase();
+		const primaryDesc = getProviderDescriptor(primary.provider);
+		return (
+			prefix === primary.provider.toLowerCase() ||
+			primaryDesc?.aliases.some((alias) => alias.toLowerCase() === prefix) === true
+		);
+	})();
+	const planRoutes = candidates
+		.filter((route) => isPlanBilled(route) && isExecutableRoute(registry, route))
+		.sort((a, b) => {
+			if (explicitProviderPin) {
+				const pinDiff = Number(b === primary) - Number(a === primary);
+				if (pinDiff !== 0) return pinDiff;
+			}
+			return (
+				Number(a.status === "deprecated") - Number(b.status === "deprecated") ||
+				activePlanMultiplier(a, now) - activePlanMultiplier(b, now) ||
+				Number(b === primary) - Number(a === primary) ||
+				a.provider.localeCompare(b.provider) ||
+				a.id.localeCompare(b.id)
+			);
+		});
+	ordered.push(...planRoutes);
 	if (primary && matchesFilter(primary) && isExecutableRoute(registry, primary)) ordered.push(primary);
 	for (const route of candidates) {
 		if (matchesFilter(route) && isExecutableRoute(registry, route)) ordered.push(route);
@@ -1118,11 +1208,13 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 		// the caller or hold a connection open past shutdown.
 		const UPSTREAM_TIMEOUT_MS = 30_000;
 		const attemptChain: string[] = [];
+		const failedProviders = new Set<string>();
 		let fetchAttempts = 0;
 		let lastNoCred: { provider: string; envHint: string | undefined } | null = null;
 		let sawCredentialedRoute = false;
 		let lastUnsupportedWire: string | null = null;
 		let skippedUnpriced = false;
+		let sharedKeyPlanHint: { provider: string; envVar?: string } | null = null;
 		let overBudgetCap: "global" | "tenant" | null = null;
 		const wantsStream = body.stream === true;
 		const includeUsage =
@@ -1130,7 +1222,8 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 
 		for (let candidateIdx = 0; candidateIdx < candidates.length; candidateIdx++) {
 			const model = candidates[candidateIdx];
-			const hasMoreCandidates = candidateIdx + 1 < candidates.length;
+			if (failedProviders.has(model.provider)) continue;
+			const hasMoreCandidates = candidates.slice(candidateIdx + 1).some((c) => !failedProviders.has(c.provider));
 			// Release any prior candidate's budget hold immediately on failover so a
 			// subsequent unpriced/over-budget candidate cannot carry a stale hold.
 			hold.release?.();
@@ -1184,14 +1277,19 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 			// route without a price, writes no ledger row.
 			// A shared key on a subscription plan host may be a pay-as-you-go key,
 			// so only exclusive plan credentials bypass budget checks and ledger writes.
-			const effectivePlanBilled = isPlanBilled(model) && credential.shared !== true;
+			const effectivePlanBilled = isEffectivePlanBilled(registry, model, credential);
 			if (
 				(budget !== null || tenantBudget !== null) &&
 				descriptor?.isLocal !== true &&
 				!effectivePlanBilled &&
 				(!estimateRequestCost(model, body) || isUnverifiedZeroPrice(model))
 			) {
-				attemptChain.push(`${model.provider}:unpriced`);
+				if (isPlanBilled(model) && credential.shared === true) {
+					attemptChain.push(`${model.provider}:shared-key-unpriced`);
+					sharedKeyPlanHint ??= { provider: model.provider, envVar: descriptor?.primaryCredentialEnvVar };
+				} else {
+					attemptChain.push(`${model.provider}:unpriced`);
+				}
 				skippedUnpriced = true;
 				continue;
 			}
@@ -1324,6 +1422,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				const errorType = err instanceof Error && err.name === "TimeoutError" ? "timeout" : "transport";
 				registry.recordProxyOutcome(model.provider, { ok: false, latencyMs: errLatency, errorType });
 				bumpProxyMetric(model.provider, false, errLatency);
+				failedProviders.add(model.provider);
 				if (fetchAttempts < MAX_FETCHES) continue; // fail over
 				const message = redactSecrets(err instanceof Error ? err.message : String(err));
 				return ctx.json(
@@ -1342,12 +1441,14 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 			const retryableAuthFailure = hasMoreCandidates && (upstream.status === 401 || upstream.status === 403);
 			const retryableThrottle = hasMoreCandidates && upstream.status === 429;
 			if (
+				hasMoreCandidates &&
 				(upstream.status >= 500 || planRefusedSharedKey || retryableAuthFailure || retryableThrottle) &&
 				fetchAttempts < MAX_FETCHES
 			) {
 				releaseTimer();
 				attemptChain.push(`${model.provider}:${upstream.status}`);
 				await upstream.body?.cancel().catch(() => {});
+				failedProviders.add(model.provider);
 				// A refused shared plan key says nothing about the provider's health.
 				if (!planRefusedSharedKey) {
 					const errorType =
@@ -1642,10 +1743,12 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 			);
 		}
 		if (skippedUnpriced && fetchAttempts === 0) {
+			const hint = sharedKeyPlanHint?.envVar
+				? ` (set dedicated ${sharedKeyPlanHint.envVar} for '${sharedKeyPlanHint.provider}' so budget checks treat it as plan-billed)`
+				: "";
 			return ctx.json(
 				{
-					error:
-						"no priced route for this model; with a spend budget set, kosha only forwards models it can charge to the ledger",
+					error: `no priced route for this model; with a spend budget set, kosha only forwards models it can charge to the ledger${hint}`,
 					attemptChain,
 				},
 				422,
@@ -1777,15 +1880,18 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 		const MAX_FETCHES = 3;
 		const UPSTREAM_TIMEOUT_MS = 30_000;
 		const attemptChain: string[] = [];
+		const failedProviders = new Set<string>();
 		let fetchAttempts = 0;
 		let sawCredentialedRoute = false;
 		let lastNoCred: { provider: string; envHint?: string } | null = null;
 		let skippedUnpriced = false;
+		let sharedKeyPlanHint: { provider: string; envVar?: string } | null = null;
 		let overBudgetCap: "global" | "tenant" | null = null;
 
 		for (let candidateIdx = 0; candidateIdx < candidates.length; candidateIdx++) {
 			const model = candidates[candidateIdx];
-			const hasMoreCandidates = candidateIdx + 1 < candidates.length;
+			if (failedProviders.has(model.provider)) continue;
+			const hasMoreCandidates = candidates.slice(candidateIdx + 1).some((c) => !failedProviders.has(c.provider));
 			hold.release?.();
 			hold.release = null;
 			const configuredKey = registry.configuredApiKey(model.provider);
@@ -1810,7 +1916,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				attemptChain.push(`${model.provider}:untrusted-host`);
 				continue;
 			}
-			const effectivePlanBilled = isPlanBilled(model) && credential.shared !== true;
+			const effectivePlanBilled = isEffectivePlanBilled(registry, model, credential);
 			const estimate = effectivePlanBilled ? null : estimateEmbeddingCost(model, body);
 			if (
 				(budget !== null || tenantBudget !== null) &&
@@ -1818,7 +1924,12 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				!effectivePlanBilled &&
 				(!estimate || isUnverifiedZeroPrice(model))
 			) {
-				attemptChain.push(`${model.provider}:unpriced`);
+				if (isPlanBilled(model) && credential.shared === true) {
+					attemptChain.push(`${model.provider}:shared-key-unpriced`);
+					sharedKeyPlanHint ??= { provider: model.provider, envVar: descriptor?.primaryCredentialEnvVar };
+				} else {
+					attemptChain.push(`${model.provider}:unpriced`);
+				}
 				skippedUnpriced = true;
 				continue;
 			}
@@ -1861,6 +1972,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				const errorType = err instanceof Error && err.name === "TimeoutError" ? "timeout" : "transport";
 				registry.recordProxyOutcome(model.provider, { ok: false, latencyMs: errLatency, errorType });
 				bumpProxyMetric(model.provider, false, errLatency);
+				failedProviders.add(model.provider);
 				if (fetchAttempts < MAX_FETCHES) continue;
 				const message = redactSecrets(err instanceof Error ? err.message : String(err));
 				return ctx.json(
@@ -1868,21 +1980,32 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 					502,
 				);
 			}
+			const planRefusedSharedKey =
+				(isPlanBilled(model) || descriptor?.subscriptionPlan === true) &&
+				credential.shared === true &&
+				(upstream.status === 401 || upstream.status === 403);
 			const retryable =
 				hasMoreCandidates &&
-				(upstream.status >= 500 || upstream.status === 429 || upstream.status === 401 || upstream.status === 403);
+				(upstream.status >= 500 ||
+					planRefusedSharedKey ||
+					upstream.status === 429 ||
+					upstream.status === 401 ||
+					upstream.status === 403);
 			if (retryable && fetchAttempts < MAX_FETCHES) {
 				clearTimeout(upstreamTimer);
 				attemptChain.push(`${model.provider}:${upstream.status}`);
 				await upstream.body?.cancel().catch(() => {});
-				const errorType = upstream.status === 429 ? "throttled" : upstream.status >= 500 ? "transport" : "auth_error";
-				registry.recordProxyOutcome(model.provider, {
-					ok: false,
-					status: upstream.status,
-					latencyMs: Date.now() - attemptStart,
-					errorType,
-				});
-				bumpProxyMetric(model.provider, false, Date.now() - attemptStart);
+				failedProviders.add(model.provider);
+				if (!planRefusedSharedKey) {
+					const errorType = upstream.status === 429 ? "throttled" : upstream.status >= 500 ? "transport" : "auth_error";
+					registry.recordProxyOutcome(model.provider, {
+						ok: false,
+						status: upstream.status,
+						latencyMs: Date.now() - attemptStart,
+						errorType,
+					});
+					bumpProxyMetric(model.provider, false, Date.now() - attemptStart);
+				}
 				continue;
 			}
 			attemptChain.push(`${model.provider}:${upstream.status}`);
@@ -1907,6 +2030,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				text === null ? 502 : upstream.status,
 				latencyMs,
 				text !== null && upstream.ok,
+				planRefusedSharedKey,
 			);
 			let usageRaw: unknown = null;
 			try {
@@ -1959,7 +2083,10 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 			return ctx.json({ error: "monthly budget exceeded", attemptChain }, 429);
 		}
 		if (skippedUnpriced && fetchAttempts === 0) {
-			return ctx.json({ error: "no priced route for this embedding model", attemptChain }, 422);
+			const hint = sharedKeyPlanHint?.envVar
+				? ` (set dedicated ${sharedKeyPlanHint.envVar} for '${sharedKeyPlanHint.provider}' so budget checks treat it as plan-billed)`
+				: "";
+			return ctx.json({ error: `no priced route for this embedding model${hint}`, attemptChain }, 422);
 		}
 		return ctx.json({ error: "all upstream providers failed", attemptChain }, 502);
 	};
@@ -1984,15 +2111,18 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 		const MAX_FETCHES = 3;
 		const UPSTREAM_TIMEOUT_MS = 30_000;
 		const attemptChain: string[] = [];
+		const failedProviders = new Set<string>();
 		let fetchAttempts = 0;
 		let sawCredentialedRoute = false;
 		let lastNoCred: { provider: string; envHint?: string } | null = null;
 		let skippedUnpriced = false;
+		let sharedKeyPlanHint: { provider: string; envVar?: string } | null = null;
 		let overBudgetCap: "global" | "tenant" | null = null;
 
 		for (let candidateIdx = 0; candidateIdx < candidates.length; candidateIdx++) {
 			const model = candidates[candidateIdx];
-			const hasMoreCandidates = candidateIdx + 1 < candidates.length;
+			if (failedProviders.has(model.provider)) continue;
+			const hasMoreCandidates = candidates.slice(candidateIdx + 1).some((c) => !failedProviders.has(c.provider));
 			hold.release?.();
 			hold.release = null;
 			const configuredKey = registry.configuredApiKey(model.provider);
@@ -2017,7 +2147,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				attemptChain.push(`${model.provider}:untrusted-host`);
 				continue;
 			}
-			const effectivePlanBilled = isPlanBilled(model) && credential.shared !== true;
+			const effectivePlanBilled = isEffectivePlanBilled(registry, model, credential);
 			const estimate = effectivePlanBilled ? null : estimateRequestCost(model, body);
 			if (
 				(budget !== null || tenantBudget !== null) &&
@@ -2025,7 +2155,12 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				!effectivePlanBilled &&
 				(!estimate || isUnverifiedZeroPrice(model))
 			) {
-				attemptChain.push(`${model.provider}:unpriced`);
+				if (isPlanBilled(model) && credential.shared === true) {
+					attemptChain.push(`${model.provider}:shared-key-unpriced`);
+					sharedKeyPlanHint ??= { provider: model.provider, envVar: descriptor?.primaryCredentialEnvVar };
+				} else {
+					attemptChain.push(`${model.provider}:unpriced`);
+				}
 				skippedUnpriced = true;
 				continue;
 			}
@@ -2076,6 +2211,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				const errorType = err instanceof Error && err.name === "TimeoutError" ? "timeout" : "transport";
 				registry.recordProxyOutcome(model.provider, { ok: false, latencyMs: errLatency, errorType });
 				bumpProxyMetric(model.provider, false, errLatency);
+				failedProviders.add(model.provider);
 				if (fetchAttempts < MAX_FETCHES) continue;
 				const message = redactSecrets(err instanceof Error ? err.message : String(err));
 				return ctx.json(
@@ -2099,6 +2235,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				releaseTimer();
 				attemptChain.push(`${model.provider}:${upstream.status}`);
 				await upstream.body?.cancel().catch(() => {});
+				failedProviders.add(model.provider);
 				if (!planRefusedSharedKey) {
 					const errorType = upstream.status === 429 ? "throttled" : upstream.status >= 500 ? "transport" : "auth_error";
 					registry.recordProxyOutcome(model.provider, {
@@ -2207,7 +2344,10 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 			return ctx.json({ error: "monthly budget exceeded", attemptChain }, 429);
 		}
 		if (skippedUnpriced && fetchAttempts === 0) {
-			return ctx.json({ error: "no priced route for this model", attemptChain }, 422);
+			const hint = sharedKeyPlanHint?.envVar
+				? ` (set dedicated ${sharedKeyPlanHint.envVar} for '${sharedKeyPlanHint.provider}' so budget checks treat it as plan-billed)`
+				: "";
+			return ctx.json({ error: `no priced route for this model${hint}`, attemptChain }, 422);
 		}
 		return ctx.json({ error: "all upstream providers failed", attemptChain }, 502);
 	};
