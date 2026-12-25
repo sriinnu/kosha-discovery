@@ -26,6 +26,7 @@ import {
 	cmdLatest,
 	cmdList,
 	cmdModel,
+	cmdOffpeak,
 	cmdProviders,
 	cmdRanked,
 	cmdRefresh,
@@ -105,6 +106,10 @@ const BOOLEAN_FLAGS = new Set([
 	"open",
 	"unpriced",
 	"active",
+	"mine",
+	"include-unpriced",
+	"ci",
+	"fail-on-warning",
 	"deprecated",
 	"retired",
 	"check",
@@ -257,6 +262,10 @@ async function main(): Promise<void> {
 
 		case "ranked":
 			await cmdRanked(registry, flags);
+			break;
+
+		case "offpeak":
+			await cmdOffpeak(registry, flags);
 			break;
 
 		case "model":

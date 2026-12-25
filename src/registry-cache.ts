@@ -9,7 +9,7 @@
 import { catalogCacheKey } from "./catalog-source.js";
 import { applyCitedPrices, applyDueChanges } from "./discovery/cited-prices.js";
 import { applyFreeTierFlag } from "./discovery/free-tier.js";
-import { applyPriceSchedules } from "./discovery/price-schedules.js";
+import { applyPlanSchedules, applyPriceSchedules } from "./discovery/price-schedules.js";
 import { applyPromoOverrides } from "./discovery/promo-overrides.js";
 import { sanitizeModelCacheRates, sanitizeModelPricing } from "./price-trust.js";
 import {
@@ -69,7 +69,9 @@ export function fallbackRegistryCredential(providerId: string, explicitKey?: str
  */
 export function applyCuratedPricing(models: ModelCard[], now: Date = new Date()): ModelCard[] {
 	return applyDueChanges(
-		applyPriceSchedules(applyPromoOverrides(applyCitedPrices(models.map(sanitizeModelCacheRates), now), now)),
+		applyPlanSchedules(
+			applyPriceSchedules(applyPromoOverrides(applyCitedPrices(models.map(sanitizeModelCacheRates), now), now)),
+		),
 		now,
 	)
 		.map(sanitizeModelPricing)

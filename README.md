@@ -60,6 +60,7 @@ kosha cheapest --role embeddings     # rank by price for a role
 kosha doctor --ci --model opus,gpt6  # fail CI if a model you pin is deprecated, retiring, or gone
 kosha spend --since 2026-09-01       # roll up the proxy's spend ledger
 kosha ranked --strategy fastest      # routes in the order kosha:<strategy> tries them
+kosha offpeak --active               # active & upcoming off-peak discounts (plan & PAYG)
 kosha cheapest --mine                # only routes you hold a working key for
 kosha providers                      # every provider, with credential status
 kosha refresh                        # bypass the cache and re-discover (alias: update)
@@ -220,7 +221,7 @@ const routed = await client.chat.completions.create({
 | `<N>k` | `128k`, `200k` | minimum context window |
 | `provider:<id>` | `provider:groq` | pin to a specific provider |
 
-`kosha:fastest`, `kosha:reliable`, and `kosha:balanced` take the same filters and rank on observed latency and circuit-breaker state instead of price.
+`kosha:fastest`, `kosha:reliable`, and `kosha:balanced` take the same filters and rank on observed latency and circuit-breaker state instead of price. `kosha:plan` (and `kosha:plan[offpeak,reasoning]`) selects subscription-plan routes ranked by deepest active off-peak quota discount across Alibaba Token Plan, Z.AI, BigModel, and MiniMax Token Plan (Kimi For Coding has no time-of-day discount).
 
 Every response carries `x-kosha-model`, `x-kosha-provider`, `x-kosha-requested` and `x-kosha-attempt-chain`, plus `x-kosha-estimated-cost-usd` except on plan-billed routes. Non-streaming responses add `x-kosha-actual-cost-usd` when the upstream returned a usage block. The full list, including `x-kosha-usage-source` and `x-kosha-wire-notes`, is in [docs/operations.md](docs/operations.md).
 
@@ -245,7 +246,7 @@ Reference: [docs/api.md](docs/api.md#openai-compatible-proxy), [docs/operations.
 
 ### MCP server
 
-`kosha-mcp` serves the registry over the Model Context Protocol on stdio, so an agent can call `kosha_query_models`, `kosha_newest_models`, `kosha_cheapest_model`, `kosha_ranked_routes`, `kosha_model_detail`, `kosha_model_routes`, `kosha_resolve_alias`, `kosha_provider_health`, and `kosha_context_strategy` without an HTTP server.
+`kosha-mcp` serves the registry over the Model Context Protocol on stdio, so an agent can call `kosha_query_models`, `kosha_newest_models`, `kosha_cheapest_model`, `kosha_ranked_routes`, `kosha_model_detail`, `kosha_model_routes`, `kosha_resolve_alias`, `kosha_provider_health`, `kosha_offpeak_status`, and `kosha_context_strategy` without an HTTP server.
 
 ```bash
 claude mcp add kosha -- kosha-mcp

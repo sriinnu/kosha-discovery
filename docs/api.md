@@ -317,6 +317,8 @@ Accepts a standard OpenAI chat-completions body. `model` is one of:
 | canonical ID or alias | `claude-sonnet-5`, `sonnet`, `gpt-4o-mini` | resolve, pick the best credentialed route, forward |
 | `kosha:<strategy>` | `kosha:cheapest`, `kosha:fastest`, `kosha:reliable`, `kosha:balanced` | pick a route by strategy |
 | `kosha:<strategy>[filters]` | `kosha:cheapest[vision,tool_use,128k,provider:groq]` | strategy plus multi-capability / min-context / provider filters |
+| `kosha:plan` | `kosha:plan` | subscription-plan route ranked by deepest active off-peak discount, then context window |
+| `kosha:plan[filters]` | `kosha:plan[offpeak,reasoning]` | plan route filtered by `offpeak`/`off-peak`, capability tags, `<N>k`, and `provider:<id>` |
 
 ### `POST /proxy/v1/embeddings`
 

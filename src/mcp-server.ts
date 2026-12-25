@@ -12,6 +12,7 @@
  *
  * Tools:
  *   kosha_query_models      — list / filter models
+ *   kosha_newest_models     — the newest models, newest first
  *   kosha_cheapest_model    — cheapest model meeting requirements
  *   kosha_ranked_routes     — strategy-ranked routes (cheapest / fastest / reliable / balanced)
  *   kosha_model_detail      — full detail for one model
@@ -19,7 +20,12 @@
  *   kosha_resolve_alias     — alias → canonical ID
  *   kosha_provider_health   — provider auth + error status
  *   kosha_context_strategy  — context-management advice for a long conversation
- *   kosha_newest_models     — the newest models, newest first
+ *   kosha_compare_models    — side-by-side model comparison
+ *   kosha_estimate_cost     — single-request USD cost estimate
+ *   kosha_pricing_anomalies — recent >25% pricing-diff events
+ *   kosha_list_providers    — providers with auth, cache behavior & health
+ *   kosha_offpeak_status    — active & upcoming off-peak discounts (plan & PAYG)
+ *   kosha_refresh_registry  — force a live registry cache refresh
  *
  * The JSON-RPC handler ({@link handleJsonRpc}) is exported and pure over an
  * injected registry loader so it can be unit-tested; the stdio loop only
@@ -31,7 +37,15 @@ import { createRequire } from "node:module";
 import { computeContextStrategy } from "./context-strategy.js";
 import { isMainModule } from "./entry.js";
 import { newestModels } from "./newest.js";
-import { ONE_HOUR_TTL_SECONDS, resolvePricing, writeRateFor } from "./pricing-resolve.js";
+import {
+	ONE_HOUR_TTL_SECONDS,
+	resolvePaygScheduleDiscount,
+	resolvePlanDiscount,
+	resolvePricing,
+	resolveScheduleStatus,
+	writeRateFor,
+} from "./pricing-resolve.js";
+import { isRetired } from "./lifecycle.js";
 import { getProviderCacheBehavior, normalizeProviderId } from "./provider-catalog.js";
 import { ModelRegistry } from "./registry.js";
 import { parseRouteStrategy, ROUTE_STRATEGIES } from "./registry-routing.js";
@@ -312,6 +326,20 @@ export const TOOLS = [
 		},
 	},
 	{
+		name: "kosha_offpeak_status",
+		description:
+			"Show active and upcoming off-peak discounts across subscription plans (quota multiplier & stretch) and pay-as-you-go time-of-day pricing schedules.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				provider: { type: "string", description: "Filter by serving provider ID" },
+				active_only: { type: "boolean", description: "Only return models currently off-peak (default false)" },
+				include_uncallable: { type: "boolean", description: "Include routes without working credentials (default true)" },
+				limit: { type: "number", description: "Maximum number of entries to return (default 50)" },
+			},
+		},
+	},
+	{
 		name: "kosha_refresh_registry",
 		description:
 			"Force a live refresh of the registry cache (all providers or a single provider ID) and report updated counts and any redacted errors.",
@@ -425,6 +453,12 @@ function optionalStringArg(value: unknown, field: string): string | undefined {
 	return trimmed.length > 0 ? trimmed : undefined;
 }
 
+function optionalBooleanArg(value: unknown, field: string): boolean | undefined {
+	if (value === undefined) return undefined;
+	if (typeof value !== "boolean") throw new ToolInputError(`${field} must be a boolean when provided`);
+	return value;
+}
+
 /** Production dependencies: the discover-on-first-use registry. */
 const defaultDeps: McpDeps = { registry: getRegistry };
 
@@ -458,6 +492,7 @@ export async function callTool(
 				contextWindow: m.contextWindow,
 				capabilities: m.capabilities,
 				pricing: m.pricing ?? null,
+				...(m.planSchedule ? { planSchedule: m.planSchedule } : {}),
 			}));
 		}
 
@@ -483,6 +518,7 @@ export async function callTool(
 		}
 
 		case "kosha_cheapest_model": {
+			const now = Date.now();
 			const minContext = typeof args.min_context_k === "number" ? args.min_context_k * 1_000 : undefined;
 			const includeUncallable = args.include_uncallable === true;
 			const query = {
@@ -490,6 +526,7 @@ export async function callTool(
 				capability: optionalStringArg(args.capability, "capability"),
 				provider: optionalStringArg(args.provider, "provider"),
 				minContextWindow: minContext,
+				at: now,
 			};
 			// An agent acts on row one, so by default every row is one it can call.
 			const result = reg.cheapestModels({
@@ -533,6 +570,7 @@ export async function callTool(
 					provider: m.provider,
 					name: m.name,
 					contextWindow: m.contextWindow,
+					...(m.planSchedule ? { planDiscount: resolvePlanDiscount(m.planSchedule, now) } : {}),
 				})),
 			};
 		}
@@ -604,6 +642,8 @@ export async function callTool(
 				baseUrl: provider?.baseUrl,
 				authenticated: provider?.authenticated ?? false,
 				...(priceWarnings.length > 0 ? { priceWarnings } : {}),
+				...(model.planSchedule ? { planDiscount: resolvePlanDiscount(model.planSchedule) } : {}),
+				...(model.pricing?.schedule ? { scheduleStatus: resolveScheduleStatus(model.pricing.schedule) } : {}),
 			};
 		}
 
@@ -613,6 +653,7 @@ export async function callTool(
 			}
 			const routes = reg.modelRouteInfo(args.model);
 			if (routes.length === 0) return { error: `model '${args.model}' not found` };
+			const now = Date.now();
 			return routes.map((r) => ({
 				provider: r.provider,
 				modelId: r.model.id,
@@ -621,6 +662,8 @@ export async function callTool(
 				isPreferred: r.isPreferred,
 				pricing: r.model.pricing ?? null,
 				originPricing: r.model.originPricing ?? null,
+				...(r.model.planSchedule ? { planDiscount: resolvePlanDiscount(r.model.planSchedule, now) } : {}),
+				...(r.model.pricing?.schedule ? { scheduleStatus: resolveScheduleStatus(r.model.pricing.schedule, now) } : {}),
 			}));
 		}
 
@@ -692,11 +735,12 @@ export async function callTool(
 			if (requestedList.length === 0) {
 				throw new ToolInputError("models must contain at least one non-empty string");
 			}
+			const now = Date.now();
 			return {
 				models: requestedList.map((requested) => {
 					const m = reg.model(requested);
 					if (!m) return { requested, found: false };
-					const resolved = m.pricing ? resolvePricing(m.pricing) : null;
+					const resolved = m.pricing ? resolvePricing(m.pricing, { at: now }) : null;
 					return {
 						requested,
 						found: true,
@@ -710,6 +754,8 @@ export async function callTool(
 						capabilities: m.capabilities,
 						pricing: m.pricing ?? null,
 						resolvedPricing: resolved,
+						...(m.planSchedule ? { planDiscount: resolvePlanDiscount(m.planSchedule, now) } : {}),
+						...(m.pricing?.schedule ? { scheduleStatus: resolveScheduleStatus(m.pricing.schedule, now) } : {}),
 						cacheBehavior: getProviderCacheBehavior(m.provider) ?? null,
 						status: m.status ?? "active",
 						deprecationDate: m.deprecationDate ?? null,
@@ -798,6 +844,113 @@ export async function callTool(
 			}
 			const recent = anomalies.slice(-limit).reverse();
 			return { count: recent.length, total: anomalies.length, anomalies: recent };
+		}
+
+		case "kosha_offpeak_status": {
+			const provider = optionalStringArg(args.provider, "provider");
+			const activeOnly = optionalBooleanArg(args.active_only, "active_only") ?? false;
+			const includeUncallable = optionalBooleanArg(args.include_uncallable, "include_uncallable") ?? true;
+			const limit = clampLimit(args.limit, 50);
+			const now = Date.now();
+			type OffpeakAccess = ReturnType<typeof accessFields>;
+			type OffpeakMcpEntry =
+				| (OffpeakAccess & {
+						id: string;
+						provider: string;
+						type: "plan";
+						multiplier: number;
+						discountPercent: number;
+						planDiscount: ReturnType<typeof resolvePlanDiscount>;
+				  })
+				| (OffpeakAccess & {
+						id: string;
+						provider: string;
+						type: "payg";
+						multiplier: number;
+						discountPercent: number;
+						scheduleStatus: {
+							isOffPeak: boolean;
+							nextTransitionAt: string | null;
+							msUntilTransition: number | null;
+						};
+						peakPricing: { inputPerMillion: number; outputPerMillion: number };
+						offPeakPricing: NonNullable<NonNullable<ReturnType<typeof resolvePaygScheduleDiscount>>["offPeakPricing"]>;
+						source: string;
+				  });
+
+			const allEntries = reg
+				.models({ provider })
+				.filter((m) => !isRetired(m, now) && (m.planSchedule || m.pricing?.schedule))
+				.filter((m) => includeUncallable || reg.routeAccess(m).callable)
+				.flatMap((m): OffpeakMcpEntry[] => {
+					const access = reg.routeAccess(m);
+					if (m.planSchedule) {
+						const planDiscount = resolvePlanDiscount(m.planSchedule, now);
+						return [
+							{
+								id: m.id,
+								provider: m.provider,
+								type: "plan" as const,
+								multiplier: planDiscount.multiplier,
+								discountPercent: planDiscount.discountPercent,
+								...accessFields({ ...access, model: m }),
+								planDiscount,
+							},
+						];
+					}
+					const payg = m.pricing ? resolvePaygScheduleDiscount(m.pricing, now) : null;
+					if (!payg) return [];
+					return [
+						{
+							id: m.id,
+							provider: m.provider,
+							type: "payg" as const,
+							multiplier: payg.multiplier,
+							discountPercent: payg.discountPercent,
+							...accessFields({ ...access, model: m }),
+							scheduleStatus: {
+								isOffPeak: payg.isOffPeak,
+								nextTransitionAt: payg.nextTransitionAt,
+								msUntilTransition: payg.msUntilTransition,
+							},
+							peakPricing: payg.peakPricing,
+							offPeakPricing: payg.offPeakPricing,
+							source: payg.source,
+						},
+					];
+				})
+				.filter((entry) => {
+					if (!activeOnly) return true;
+					const isOff = entry.type === "plan" ? entry.planDiscount.isOffPeak : entry.scheduleStatus.isOffPeak;
+					return isOff && entry.multiplier < 1;
+				})
+				.sort((a, b) => {
+					const aOff = a.type === "plan" ? a.planDiscount.isOffPeak : a.scheduleStatus.isOffPeak;
+					const bOff = b.type === "plan" ? b.planDiscount.isOffPeak : b.scheduleStatus.isOffPeak;
+					if (aOff !== bOff) return aOff ? -1 : 1;
+					if (aOff) {
+						return a.multiplier - b.multiplier || a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id);
+					}
+					const aNext =
+						(a.type === "plan" ? a.planDiscount.msUntilTransition : a.scheduleStatus.msUntilTransition) ??
+						Number.POSITIVE_INFINITY;
+					const bNext =
+						(b.type === "plan" ? b.planDiscount.msUntilTransition : b.scheduleStatus.msUntilTransition) ??
+						Number.POSITIVE_INFINITY;
+					return aNext - bNext || a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id);
+				});
+			const entries = allEntries.slice(0, limit);
+			const activeCount = allEntries.filter((e) => {
+				const isOff = e.type === "plan" ? e.planDiscount.isOffPeak : e.scheduleStatus.isOffPeak;
+				return isOff && e.multiplier < 1;
+			}).length;
+			return {
+				asOf: new Date(now).toISOString(),
+				count: entries.length,
+				total: allEntries.length,
+				activeCount,
+				entries,
+			};
 		}
 
 		case "kosha_list_providers": {

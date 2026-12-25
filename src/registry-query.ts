@@ -11,7 +11,7 @@ import { isFreeTier, isPlanBilled } from "./discovery/free-tier.js";
 import { isRetired } from "./lifecycle.js";
 import { extractModelVersion, extractOriginProvider, matchableModelId } from "./normalize.js";
 import { isUnverifiedZeroPrice } from "./price-trust.js";
-import { resolvePricing } from "./pricing-resolve.js";
+import { activePlanMultiplier, resolvePricing } from "./pricing-resolve.js";
 import {
 	getProviderDescriptor,
 	isLocalProvider,
@@ -241,6 +241,12 @@ export function registryMissingCredentialPrompts(
  * Rank the cheapest models for a normalized role/mode query.
  */
 export function registryCheapestModels(state: RegistryState, options?: CheapestModelOptions): CheapestModelResult {
+	const at =
+		typeof options?.at === "number"
+			? options.at
+			: options?.at instanceof Date
+				? options.at.getTime()
+				: Date.now();
 	const capability = options?.capability ? normalizeRoleToken(options.capability) : undefined;
 	const effectiveRole = capability ?? (options?.role ? normalizeRoleToken(options.role) : undefined);
 	const candidates = registryModels(state, {
@@ -249,7 +255,7 @@ export function registryCheapestModels(state: RegistryState, options?: CheapestM
 		mode: options?.mode,
 	}).filter(
 		(model) =>
-			!isRetired(model) &&
+			!isRetired(model, at) &&
 			(!capability || modelSupportsRole(model, capability)) &&
 			(!options?.role || modelSupportsRole(model, options.role)) &&
 			// Every filter runs here, before the cut to `limit`; filtering the
@@ -288,6 +294,7 @@ export function registryCheapestModels(state: RegistryState, options?: CheapestM
 			options?.inputWeight ?? 1,
 			options?.outputWeight ?? 1,
 			effectiveRole,
+			at,
 		);
 		if (score === undefined) {
 			if (options?.includeUnpriced) unpriced.push({ model, score: undefined, priceMetric });
@@ -313,7 +320,12 @@ export function registryCheapestModels(state: RegistryState, options?: CheapestM
 		a.model.provider.localeCompare(b.model.provider) || a.model.id.localeCompare(b.model.id);
 	unverified.sort(byName);
 	unpriced.sort(byName);
-	includedInPlans.sort((a, b) => a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id));
+	includedInPlans.sort(
+		(a, b) =>
+			activePlanMultiplier(a, at) - activePlanMultiplier(b, at) ||
+			a.provider.localeCompare(b.provider) ||
+			a.id.localeCompare(b.id),
+	);
 	const scopedProviderIds = options?.provider
 		? [options.provider]
 		: Array.from(state.providerMap.values()).map((provider) => provider.id);

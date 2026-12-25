@@ -8,7 +8,7 @@
 
 import type { PriceEvidence } from "./discovery/price-evidence.js";
 import type { ProviderDescriptor } from "./provider-catalog.js";
-import type { ModelCard, ModelPricing, StructuredOutputMode, ToolDialect } from "./types.js";
+import type { ModelCard, ModelPricing, PlanDiscountSchedule, StructuredOutputMode, ToolDialect } from "./types.js";
 
 /** Stable schema version exposed to Chitragupta and other daemon consumers. */
 export const DISCOVERY_SCHEMA_VERSION = 1;
@@ -134,6 +134,8 @@ export interface DiscoveryModelV1 {
 	lastSeenAt?: number;
 	/** When kosha first saw this model (epoch ms); only for models that arrived after an earlier manifest. */
 	firstSeenAt?: number;
+	/** Optional time-based quota/credit discount schedule for subscription plan models. */
+	planSchedule?: PlanDiscountSchedule;
 }
 
 /** Normalized provider health exposed by the v1 discovery snapshot. */
