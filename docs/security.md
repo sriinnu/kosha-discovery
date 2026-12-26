@@ -72,6 +72,15 @@ The scanner is applied at 5 chokepoints covering all external data:
 4. **`bedrock.ts`** -- AWS CLI model list output
 5. **`cache.ts`** -- cached data from disk (poisoned files are logged and auto-invalidated)
 
+### Outbound Credential Error Redaction
+
+Static prefix patterns cannot catch opaque provider keys that lack a recognizable prefix. `BaseDiscoverer.fetchJSON` therefore extracts outbound credential values per request via `extractRequestSecrets(url, headers)` before making a fetch:
+
+- **Auth headers** matching `authorization`, `api[-_]?key`, `auth`, `token`, `secret`, `password`, or `credential` (delimited segments), including both the raw value and the token stripped of `Bearer`/`Basic`/`Token`/`ApiKey`/`Digest` prefixes.
+- **URL query parameters** named `key`, `api_key`/`api-key`, `token`, `access_token`/`access-token`, `auth`, `secret`, or `password`, in both decoded and `encodeURIComponent`-encoded forms.
+
+Values shorter than 6 characters are skipped, and matches are deduplicated longest-first. On HTTP errors, `sanitizeErrorBody()` runs both `redactSecrets()` and literal replacement of extracted request secrets **before** truncating to 200 characters, so a credential straddling the truncation boundary cannot partially leak. Caught network and transport error messages are sanitized the same way while preserving errno `.code` (including non-retryable `ENOTFOUND` failures).
+
 ## Server Exposure Defaults
 
 `kosha serve` fronts an OpenAI-compatible proxy that forwards requests using **your**

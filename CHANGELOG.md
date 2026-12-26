@@ -13,6 +13,10 @@ is tracked separately via `DISCOVERY_SCHEMA_VERSION` (v1 as of 0.8.0).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Discovery error redaction** — `BaseDiscoverer.fetchJSON` now extracts outbound opaque credentials from auth headers (including scheme-stripped tokens) and credential URL query parameters, redacts both raw and URL-encoded forms before truncating HTTP error bodies, and redacts caught network/transport error messages while preserving errno `.code` (#147).
+
 ## [1.20.0] — 2026-12-25
 
 ### Added
