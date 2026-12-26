@@ -40,9 +40,77 @@ function isNonRetryableNetworkError(error: unknown): boolean {
 	return /\b(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ERR_INVALID_URL)\b/i.test(error.message);
 }
 
+/** Header names whose values may carry opaque credentials. */
+const SECRET_HEADER_PATTERN = /(?:^|[-_])(authorization|api[-_]?key|auth|token|secret|password|credential)(?:$|[-_])/i;
+
+/** URL query parameter names whose values may carry opaque credentials. */
+const SECRET_QUERY_PARAM_PATTERN = /^(?:api[-_]?key|key|token|access[-_]?token|auth|secret|password)$/i;
+
+/** Auth scheme prefixes stripped to expose the underlying bearer/basic token for redaction. */
+const AUTH_SCHEME_PATTERN = /^(?:Bearer|Basic|Token|ApiKey|Digest)\s+(.+)$/i;
+
+/** Extract outbound credential values (headers and query params) to redact if echoed back. */
+export function extractRequestSecrets(url: string, headers?: Record<string, string>): string[] {
+	const found = new Set<string>();
+	const add = (value: string | undefined) => {
+		if (!value) return;
+		const trimmed = value.trim();
+		if (trimmed.length >= 6) found.add(trimmed);
+	};
+
+	if (headers) {
+		for (const [key, value] of Object.entries(headers)) {
+			if (!SECRET_HEADER_PATTERN.test(key) || typeof value !== "string") continue;
+			add(value);
+			const schemeMatch = AUTH_SCHEME_PATTERN.exec(value.trim());
+			if (schemeMatch?.[1]) add(schemeMatch[1]);
+		}
+	}
+
+	try {
+		const parsed = new URL(url);
+		for (const [key, value] of parsed.searchParams.entries()) {
+			if (!SECRET_QUERY_PARAM_PATTERN.test(key)) continue;
+			add(value);
+			const encoded = encodeURIComponent(value);
+			if (encoded !== value) add(encoded);
+		}
+	} catch {
+		// Invalid URLs will fail fetch directly; still redact any header secrets.
+	}
+
+	return [...found].sort((a, b) => b.length - a.length);
+}
+
+/** Redact known key patterns plus any exact outbound request secrets from text. */
+function redactRequestSecrets(raw: string, requestSecrets: readonly string[] = []): string {
+	let redacted = redactSecrets(raw).replace(API_KEY_PATTERN, "[REDACTED]");
+	for (const secret of requestSecrets) {
+		if (secret.length < 6) continue;
+		redacted = redacted.split(secret).join("[REDACTED]");
+		const encoded = encodeURIComponent(secret);
+		if (encoded !== secret && encoded.length >= 6) {
+			redacted = redacted.split(encoded).join("[REDACTED]");
+		}
+	}
+	return redacted;
+}
+
+/** Redact secrets on an error instance while preserving its errno code when present. */
+function sanitizeError(error: Error, requestSecrets: readonly string[]): Error {
+	const safeMessage = redactRequestSecrets(error.message, requestSecrets);
+	if (safeMessage === error.message) return error;
+	const sanitized = new Error(safeMessage);
+	const code = (error as NodeJS.ErrnoException).code;
+	if (code !== undefined) {
+		(sanitized as NodeJS.ErrnoException).code = code;
+	}
+	return sanitized;
+}
+
 /** Sanitize a response body before including it in an error message. */
-function sanitizeErrorBody(raw: string, maxLen = 200): string {
-	const redacted = redactSecrets(raw).replace(API_KEY_PATTERN, "[REDACTED]");
+export function sanitizeErrorBody(raw: string, maxLen = 200, requestSecrets: readonly string[] = []): string {
+	const redacted = redactRequestSecrets(raw, requestSecrets);
 	if (redacted.length <= maxLen) return redacted;
 	return `${redacted.slice(0, maxLen)}…[truncated]`;
 }
@@ -88,6 +156,7 @@ export abstract class BaseDiscoverer implements ProviderDiscoverer {
 		const requestHeaders: Record<string, string> = hasUserAgent
 			? { ...headers }
 			: { "user-agent": KOSHA_USER_AGENT, ...headers };
+		const requestSecrets = extractRequestSecrets(url, requestHeaders);
 
 		// Global deadline across ALL retries (incl. backoff sleeps). Without
 		// this, a server that is slow-but-not-dead can stretch one fetchJSON
@@ -113,7 +182,7 @@ export abstract class BaseDiscoverer implements ProviderDiscoverer {
 
 				if (!response.ok) {
 					const body = await response.text().catch(() => "");
-					const safeBody = body ? sanitizeErrorBody(body) : "";
+					const safeBody = body ? sanitizeErrorBody(body, 200, requestSecrets) : "";
 					const message = `${this.providerName} API error: ${response.status} ${response.statusText}${safeBody ? ` — ${safeBody}` : ""}`;
 
 					// 4xx client errors are not transient — fail immediately without backoff.
@@ -141,14 +210,14 @@ export abstract class BaseDiscoverer implements ProviderDiscoverer {
 					throw new Error(error.message);
 				}
 				if (isNonRetryableNetworkError(error)) {
-					throw error;
+					throw error instanceof Error ? sanitizeError(error, requestSecrets) : error;
 				}
 				if (error instanceof DOMException && error.name === "AbortError") {
 					lastError = new Error(`${this.providerName} API request timed out after ${timeoutMs}ms`);
 				} else if (error instanceof Error) {
-					lastError = error;
+					lastError = sanitizeError(error, requestSecrets);
 				} else {
-					lastError = new Error(String(error));
+					lastError = new Error(redactRequestSecrets(String(error), requestSecrets));
 				}
 			} finally {
 				clearTimeout(timer);
