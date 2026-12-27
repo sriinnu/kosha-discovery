@@ -432,6 +432,7 @@ Contributing, the project layout and adding a provider: [CONTRIBUTING.md](CONTRI
 | [Resilience](docs/resilience.md) | Circuit breakers, stale cache, health |
 | [Operations](docs/operations.md) | Deployment sizing, metrics, spend ledger, recovery recipes |
 | [Security](docs/security.md) | Threat catalogue, runtime scanning, pre-commit hook; report issues per [SECURITY.md](SECURITY.md) |
+| [LiteLLM migration](docs/litellm-migration.md) | Switch from LiteLLM in 5 minutes (`kosha doctor --verify-trust`) |
 | [Discovery Plane v1](docs/discovery-plane-v1.md) | Stable daemon contract (deltas, SSE watch, binding hints) |
 
 The same pages are mirrored to the [wiki](https://github.com/sriinnu/kosha-discovery/wiki), alongside guides that only live there (troubleshooting, the release runbook). `docs/` is the source: the mirror is regenerated on every push to `main`, so edit here, not there.
