@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CredentialResolver } from "../../src/credentials/resolver.js";
 
@@ -416,10 +417,11 @@ describe("CredentialResolver", () => {
 		it("finds Claude CLI settings at $XDG_CONFIG_HOME/claude/settings.json", async () => {
 			delete process.env.ANTHROPIC_API_KEY;
 			process.env.XDG_CONFIG_HOME = "/custom-xdg";
+			const expected = join("/custom-xdg", "claude", "settings.json");
 			// Default ~/.claude.json + ~/.config/... must all miss; only the
 			// XDG-rooted path resolves.
 			mockedReadFile.mockImplementation(async (p: any) => {
-				if (typeof p === "string" && p === "/custom-xdg/claude/settings.json") {
+				if (typeof p === "string" && p === expected) {
 					return JSON.stringify({ apiKey: "xdg-anthropic" });
 				}
 				throw new Error("ENOENT");
@@ -428,15 +430,16 @@ describe("CredentialResolver", () => {
 			const result = await new CredentialResolver().resolve("anthropic");
 			expect(result.apiKey).toBe("xdg-anthropic");
 			expect(result.source).toBe("cli");
-			expect(result.path).toBe("/custom-xdg/claude/settings.json");
+			expect(result.path).toBe(expected);
 		});
 
 		it("finds Gemini credentials at $XDG_CONFIG_HOME/gemini/credentials.json", async () => {
 			delete process.env.GOOGLE_API_KEY;
 			delete process.env.GEMINI_API_KEY;
 			process.env.XDG_CONFIG_HOME = "/custom-xdg";
+			const expected = join("/custom-xdg", "gemini", "credentials.json");
 			mockedReadFile.mockImplementation(async (p: any) => {
-				if (typeof p === "string" && p === "/custom-xdg/gemini/credentials.json") {
+				if (typeof p === "string" && p === expected) {
 					return JSON.stringify({ apiKey: "xdg-gemini" });
 				}
 				throw new Error("ENOENT");
