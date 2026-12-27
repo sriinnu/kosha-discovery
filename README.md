@@ -12,6 +12,7 @@
 [![CodeQL](https://github.com/sriinnu/kosha-discovery/actions/workflows/codeql.yml/badge.svg)](https://github.com/sriinnu/kosha-discovery/actions/workflows/codeql.yml)
 [![SLSA Provenance](https://img.shields.io/badge/provenance-SLSA%20v1%20%C2%B7%20FIDO2--signed-151618)](docs/security.md#release-integrity)
 [![License: MIT](https://img.shields.io/badge/license-MIT-5A5A56)](LICENSE)
+[![sriinnu/kosha-discovery MCP server](https://glama.ai/mcp/servers/sriinnu/kosha-discovery/badges/score.svg)](https://glama.ai/mcp/servers/sriinnu/kosha-discovery)
 
 **Website:** [kosha.srinivas.dev](https://kosha.srinivas.dev) · **2 runtime deps** · **0 npm tokens** · **48 providers & 22 plans**
 
