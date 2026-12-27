@@ -40,6 +40,7 @@ npx @sriinnu/kosha-discovery cheapest --capability tool_use  # cheapest eligible
 npm install @sriinnu/kosha-discovery       # library / server
 npm install -g @sriinnu/kosha-discovery    # global `kosha` CLI
 brew install sriinnu/tap/kosha             # same CLI and MCP server, via Homebrew
+docker run -p 4141:4141 -e KOSHA_PROXY_TOKEN=<secret> ghcr.io/sriinnu/kosha  # multi-arch server image
 ```
 
 ### Add as an MCP server (1-click snippets)

@@ -20,7 +20,7 @@
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { loadSnapshotCatalog, parseSnapshotCatalog, type SnapshotCatalog } from "./discovery/snapshot-catalog.js";
 import type { KoshaConfig, ModelCard, ProviderInfo } from "./types.js";
 
@@ -266,6 +266,11 @@ async function readLocalCatalog(file: string): Promise<SnapshotCatalog> {
 }
 
 function expandPath(raw: string): string {
-	const path = raw === "~" || raw.startsWith("~/") ? `${homedir()}${raw.slice(1)}` : raw;
-	return isAbsolute(path) ? path : resolve(path);
+	const expanded =
+		raw === "~"
+			? homedir()
+			: raw.startsWith("~/") || raw.startsWith("~\\")
+				? join(homedir(), raw.slice(2))
+				: raw;
+	return isAbsolute(expanded) ? expanded : resolve(expanded);
 }
