@@ -13,9 +13,18 @@ is tracked separately via `DISCOVERY_SCHEMA_VERSION` (v1 as of 0.8.0).
 
 ## [Unreleased]
 
+## [1.21.0] — 2026-12-27
+
+### Added
+
+- **Supply-chain trust & verification** — Added `kosha doctor --verify-trust [--json]`, deterministic zero-dependency CycloneDX 1.5 SBOM generation (`scripts/generate-sbom.mjs`, attached to GitHub Releases as `sbom.cdx.json`), OpenSSF Scorecard workflow, multi-arch `ghcr.io/sriinnu/kosha` Docker image (`Dockerfile` + `.dockerignore`), OpenAPI 3.1.0 spec (`docs/openapi.yaml`), and `docs/litellm-migration.md` (#150, #151).
+- **Polite opt-out CLI nudge & quickstarts** — Added `kosha nudge [off|on|status]` (TTY-only, 5-run threshold, 30-day cooldown, permanent opt-out via `kosha nudge off`, `KOSHA_NO_NUDGE=1`, `DO_NOT_TRACK=1`, CI vars, or `"nudge": false` in `~/.kosharc.json`) and upgraded `README.md` top-of-fold with trust badges, 5-second `npx` commands, 1-click MCP snippets, and Python OpenAI SDK quickstart (#149).
+- **Windows CI coverage** — Added `test (windows, node 24)` to `.github/workflows/ci.yml` (#150).
+
 ### Fixed
 
-- **Discovery error redaction** — `BaseDiscoverer.fetchJSON` now extracts outbound opaque credentials from auth headers (including scheme-stripped tokens) and credential URL query parameters, redacts both raw and URL-encoded forms before truncating HTTP error bodies, and redacts caught network/transport error messages while preserving errno `.code` (#147).
+- **Discovery error redaction** — `BaseDiscoverer.fetchJSON` now extracts outbound opaque credentials from auth headers (including scheme-stripped tokens) and credential URL query parameters, redacts both raw and URL-encoded forms before truncating HTTP error bodies, and redacts caught network/transport error messages while preserving errno `.code` (#147, #148).
+- **Windows path normalization** — Normalized `~/` and `~\` expansion via `path.join` in `src/catalog-source.ts` and cross-platform XDG assertions in `test/credentials/resolver.test.ts` (#150).
 
 ## [1.20.0] — 2026-12-25
 
