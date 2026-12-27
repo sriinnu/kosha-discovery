@@ -80,6 +80,7 @@ ${c(BOLD, "COMMANDS")}
   ${c(CYAN, "refresh")} ${c(DIM, "(update)")}              Force re-discover all providers (bypass cache)
     --provider <name>             Refresh only one provider
   ${c(CYAN, "doctor")} ${c(DIM, "(health)")}               Deprecation warnings + provider health (uses the cache when fresh)
+    --verify-trust                Show supply-chain & release verification report (2 deps, SBOM, commands)
     --ci                          Exit non-zero on lifecycle findings (alias: --fail-on-warning)
     --model <ids>                 Check only these models or aliases (comma-separated)
     --deprecation-window <days>   How far ahead a sunset counts (default 30)

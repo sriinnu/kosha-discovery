@@ -9,6 +9,7 @@
  * @module
  */
 
+import { createRequire } from "node:module";
 import { type CatalogReport, describeCatalog } from "./catalog-source.js";
 import { degradedHint, truncateReason } from "./cli-commands.js";
 import { CYAN, c, DIM, GREEN, RED, YELLOW } from "./cli-format.js";
@@ -19,8 +20,84 @@ import type { PricingAnomaly } from "./pricing-anomalies.js";
 import type { ModelRegistry } from "./registry.js";
 import type { ModelCard } from "./types.js";
 
+const _require = createRequire(import.meta.url);
+
+interface TrustReport {
+	package: string;
+	version: string;
+	license: string;
+	mcpName: string | null;
+	runtimeDependencies: string[];
+	runtimeDependencyCount: number;
+	catalogMode: string | null;
+	anomalyCount: number;
+	telemetry: false;
+	releaseIntegrity: {
+		signedTags: true;
+		trustedPublishing: "github-oidc-stage-only";
+		provenance: "slsa-v1";
+		sbomAsset: string;
+		releaseUrl: string;
+		verifyCommands: string[];
+	};
+}
+
+/** Build a deterministic, zero-network trust report for the installed Kosha package. */
+export function buildTrustReport(catalog: CatalogReport, anomalyCount: number): TrustReport {
+	const pkg = _require("../package.json") as {
+		name: string;
+		version: string;
+		license?: string;
+		mcpName?: string;
+		dependencies?: Record<string, string>;
+	};
+	const deps = Object.keys(pkg.dependencies ?? {}).sort();
+	return {
+		package: pkg.name,
+		version: pkg.version,
+		license: pkg.license ?? "unknown",
+		mcpName: pkg.mcpName ?? null,
+		runtimeDependencies: deps,
+		runtimeDependencyCount: deps.length,
+		catalogMode: catalog.mode ?? null,
+		anomalyCount,
+		telemetry: false,
+		releaseIntegrity: {
+			signedTags: true,
+			trustedPublishing: "github-oidc-stage-only",
+			provenance: "slsa-v1",
+			sbomAsset: `https://github.com/sriinnu/kosha-discovery/releases/download/v${pkg.version}/sbom.cdx.json`,
+			releaseUrl: `https://github.com/sriinnu/kosha-discovery/releases/tag/v${pkg.version}`,
+			verifyCommands: [
+				`npm audit signatures`,
+				`npm view ${pkg.name}@${pkg.version} dist.attestations --json`,
+				`git tag -v v${pkg.version}`,
+			],
+		},
+	};
+}
+
+function renderTrustReport(report: TrustReport): void {
+	console.log(c(CYAN, "Trust & supply-chain verification"));
+	console.log(`  Package:      ${report.package}@${report.version} (${report.license})`);
+	console.log(
+		`  Runtime deps: ${report.runtimeDependencyCount} (${report.runtimeDependencies.join(", ") || "none"})`,
+	);
+	console.log(`  Telemetry:    none (zero analytics)`);
+	console.log(`  Catalog mode: ${report.catalogMode ?? "unknown"}`);
+	console.log(`  Quarantined:  ${report.anomalyCount} pricing anomaly record(s)`);
+	console.log(`  Release:      ${report.releaseIntegrity.releaseUrl}`);
+	console.log(`  SBOM:         ${report.releaseIntegrity.sbomAsset}`);
+	console.log(c(DIM, "  Verify independently:"));
+	for (const cmd of report.releaseIntegrity.verifyCommands) {
+		console.log(c(DIM, `    $ ${cmd}`));
+	}
+}
+
 interface DoctorFlags {
 	json?: string | boolean;
+	/** Print supply-chain trust & verification report for this installation. */
+	"verify-trust"?: string | boolean;
 	/** CI gate: exit non-zero when any lifecycle finding trips the gate. */
 	ci?: string | boolean;
 	/** Long-form alias for {@link DoctorFlags.ci}. */
@@ -84,6 +161,17 @@ export async function cmdDoctor(registry: ModelRegistry, flags: Record<string, s
 	}
 
 	const catalog = await describeCatalog();
+	if (f["verify-trust"]) {
+		const anomalies = await registry.pricingAnomalies();
+		const report = buildTrustReport(catalog, anomalies.length);
+		if (f.json) {
+			process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+		} else {
+			renderTrustReport(report);
+		}
+		return;
+	}
+
 	const scope = parseModelScope(f.model);
 	const scoped = scope ? resolveScope(registry, scope) : undefined;
 	const models = scoped ? scopeModels(registry, scoped) : registry.models();

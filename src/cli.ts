@@ -111,6 +111,7 @@ const BOOLEAN_FLAGS = new Set([
 	"include-unpriced",
 	"ci",
 	"fail-on-warning",
+	"verify-trust",
 	"deprecated",
 	"retired",
 	"check",
