@@ -1,5 +1,7 @@
 # HTTP API Reference
 
+Machine-readable specification: [openapi.yaml](openapi.yaml) (OpenAPI 3.1.0).
+
 Start the server:
 
 ```bash

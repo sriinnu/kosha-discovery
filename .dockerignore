@@ -1,0 +1,12 @@
+.git
+.github
+node_modules
+dist
+test
+docs
+wiki
+coverage
+*.log
+.env*
+.omit
+PICKUP.md

@@ -1,0 +1,146 @@
+openapi: 3.1.0
+info:
+  title: kosha-discovery HTTP API & OpenAI-Compatible Proxy
+  version: 1.20.0
+  description: |
+    Local model discovery registry, pricing API, health/metrics endpoints, and
+    OpenAI-compatible / Anthropic-compatible routing proxy.
+    Binds to `127.0.0.1` by default. Non-loopback binds require `KOSHA_PROXY_TOKEN`.
+  license:
+    name: MIT
+    url: https://github.com/sriinnu/kosha-discovery/blob/main/LICENSE
+servers:
+  - url: http://127.0.0.1:4141
+    description: Default local kosha server
+paths:
+  /health:
+    get:
+      summary: Service health and provider summary
+      responses:
+        "200":
+          description: Healthy server status
+  /metrics:
+    get:
+      summary: Prometheus metrics (guarded by KOSHA_METRICS_TOKEN when set)
+      responses:
+        "200":
+          description: Prometheus text exposition
+  /api/models:
+    get:
+      summary: List discovered models
+      parameters:
+        - { name: provider, in: query, schema: { type: string } }
+        - { name: origin, in: query, schema: { type: string } }
+        - { name: mode, in: query, schema: { type: string } }
+        - { name: capability, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Model list
+  /api/models/cheapest:
+    get:
+      summary: Rank cheapest eligible models
+      parameters:
+        - { name: role, in: query, schema: { type: string } }
+        - { name: capability, in: query, schema: { type: string } }
+        - { name: mode, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: minContext, in: query, schema: { type: integer } }
+      responses:
+        "200":
+          description: Ranked model matches
+  /api/models/{idOrAlias}:
+    get:
+      summary: Get single model card by canonical ID or alias
+      parameters:
+        - { name: idOrAlias, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Model card }
+        "404": { description: Model not found }
+  /api/models/{idOrAlias}/routes:
+    get:
+      summary: List all provider routes serving a model
+      parameters:
+        - { name: idOrAlias, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Route list }
+  /api/providers:
+    get:
+      summary: List configured providers and credential/breaker status
+      responses:
+        "200": { description: Provider list }
+  /api/providers/{id}:
+    get:
+      summary: Get a single provider status
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Provider detail }
+        "404": { description: Provider not found }
+  /api/roles:
+    get:
+      summary: Provider to model to task role matrix
+      responses:
+        "200": { description: Role matrix }
+  /api/capabilities:
+    get:
+      summary: Distinct capability tags across the catalog
+      responses:
+        "200": { description: Capabilities list }
+  /api/resolve/{alias}:
+    get:
+      summary: Resolve an alias to a canonical model ID
+      parameters:
+        - { name: alias, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Resolved canonical ID }
+  /api/discovery-errors:
+    get:
+      summary: Redacted errors from the latest discovery pass
+      responses:
+        "200": { description: Discovery error list }
+  /api/pricing-anomalies:
+    get:
+      summary: Quarantined and anomalous pricing entries
+      responses:
+        "200": { description: Anomaly list }
+  /api/refresh:
+    post:
+      summary: Trigger a fresh discovery pass (requires KOSHA_PROXY_TOKEN when set)
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: Refresh completed }
+        "401": { description: Unauthorized }
+  /proxy/v1/models:
+    get:
+      summary: OpenAI-compatible model listing (callable routes and virtual selectors)
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: OpenAI model list }
+  /proxy/v1/chat/completions:
+    post:
+      summary: OpenAI-compatible chat completions proxy with kosha:<strategy> and kosha:plan[offpeak] routing
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: Upstream chat completion or SSE stream }
+  /proxy/v1/embeddings:
+    post:
+      summary: OpenAI-compatible embeddings proxy
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: Upstream embeddings response }
+  /proxy/v1/messages:
+    post:
+      summary: Anthropic-compatible Messages API proxy
+      security:
+        - bearerAuth: []
+      responses:
+        "200": { description: Upstream Anthropic Messages response or SSE stream }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
