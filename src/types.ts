@@ -882,6 +882,11 @@ export interface KoshaConfig {
 	 * `kosha registry export`. Ignored in kosha.config.json.
 	 */
 	catalogFile?: string;
+	/**
+	 * Set to `false` to permanently silence the polite interactive CLI support
+	 * reminder (equivalent to `kosha nudge off` or `KOSHA_NO_NUDGE=1`).
+	 */
+	nudge?: boolean;
 }
 
 /**

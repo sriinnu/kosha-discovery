@@ -1,15 +1,19 @@
 <p align="center">
-  <img src="logo.svg" alt="Kosha — AI Model Discovery" width="140" />
+  <img src="logo.svg" alt="Kosha — AI Model Discovery" width="120" />
 </p>
 
 # kosha-discovery
 
 **Tells your agent — or your code — which model to use and what it costs.**
 
-**Website:** [kosha.srinivas.dev](https://kosha.srinivas.dev)
+[![npm version](https://img.shields.io/npm/v/@sriinnu/kosha-discovery?color=FF4F1A&label=npm)](https://www.npmjs.com/package/@sriinnu/kosha-discovery)
+[![npm downloads](https://img.shields.io/npm/dm/@sriinnu/kosha-discovery?color=151618&label=downloads)](https://www.npmjs.com/package/@sriinnu/kosha-discovery)
+[![CI](https://github.com/sriinnu/kosha-discovery/actions/workflows/ci.yml/badge.svg)](https://github.com/sriinnu/kosha-discovery/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/sriinnu/kosha-discovery/actions/workflows/codeql.yml/badge.svg)](https://github.com/sriinnu/kosha-discovery/actions/workflows/codeql.yml)
+[![SLSA Provenance](https://img.shields.io/badge/provenance-SLSA%20v1%20%C2%B7%20FIDO2--signed-151618)](docs/security.md#release-integrity)
+[![License: MIT](https://img.shields.io/badge/license-MIT-5A5A56)](LICENSE)
 
-[![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/sriinnu)
-[![Buy Me a Coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/sriinnu)
+**Website:** [kosha.srinivas.dev](https://kosha.srinivas.dev) · **2 runtime deps** · **0 npm tokens** · **48 providers & 22 plans**
 
 kosha discovers models across 48 providers and local runtimes, plus 22 subscription
 plans (token and coding plans) when you hold a key for one. It finds your API keys
@@ -23,12 +27,59 @@ It works with no API keys at all: discovery falls back to the public models.dev 
 LiteLLM catalogs, so `kosha list` is useful on a fresh machine. Pass `keyless: true`
 to `createKosha()` to skip credential lookup entirely.
 
+## Try it in 5 seconds
+
+```bash
+npx @sriinnu/kosha-discovery offpeak                         # active & upcoming coding plan discounts
+npx @sriinnu/kosha-discovery cheapest --capability tool_use  # cheapest eligible model, live pricing
+```
+
 ## Install
 
 ```bash
 npm install @sriinnu/kosha-discovery       # library / server
 npm install -g @sriinnu/kosha-discovery    # global `kosha` CLI
 brew install sriinnu/tap/kosha             # same CLI and MCP server, via Homebrew
+```
+
+### Add as an MCP server (1-click snippets)
+
+**Claude Code**
+
+```bash
+claude mcp add kosha -- npx -y @sriinnu/kosha-discovery kosha-mcp
+```
+
+**Cursor / Windsurf / Cline / VS Code (`mcp.json`)**
+
+```json
+{
+  "mcpServers": {
+    "kosha": {
+      "command": "npx",
+      "args": ["-y", "--package=@sriinnu/kosha-discovery", "kosha-mcp"]
+    }
+  }
+}
+```
+
+**Codex (`~/.codex/config.toml`)**
+
+```toml
+[mcp_servers.kosha]
+command = "npx"
+args = ["-y", "--package=@sriinnu/kosha-discovery", "kosha-mcp"]
+```
+
+### Use from Python (OpenAI SDK)
+
+Start `kosha serve --port 4141` and point any OpenAI-compatible client at it:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:4141/proxy/v1", api_key="local")
+resp = client.chat.completions.create(model="kosha:plan[offpeak]", messages=[{"role": "user", "content": "Hello!"}])
 ```
 
 Requires Node.js 22+.
@@ -386,10 +437,13 @@ The same pages are mirrored to the [wiki](https://github.com/sriinnu/kosha-disco
 
 ## Support
 
-kosha is free and open source. If it helps you pick cheaper models, consider sponsoring its upkeep:
+kosha is free, open source, and has no analytics or telemetry. If it helps you pick cheaper models or keep agents honest:
 
-- [GitHub Sponsors](https://github.com/sponsors/sriinnu)
-- [Buy Me a Coffee](https://buymeacoffee.com/sriinnu)
+- **Star or fork** [`sriinnu/kosha-discovery`](https://github.com/sriinnu/kosha-discovery) so others can find it
+- [![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/sriinnu) [GitHub Sponsors](https://github.com/sponsors/sriinnu)
+- [![Buy Me a Coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/sriinnu) [Buy Me a Coffee](https://buymeacoffee.com/sriinnu)
+
+The interactive CLI shows a polite 2-line reminder at most once every 30 days after 5 runs (never in CI, pipes, `--json`, `--quiet`, or `serve`). Disable it forever with `kosha nudge off`, `KOSHA_NO_NUDGE=1`, or `"nudge": false` in `~/.kosharc.json`.
 
 ## License
 
