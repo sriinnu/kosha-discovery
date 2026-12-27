@@ -94,6 +94,7 @@ ${c(BOLD, "COMMANDS")}
   ${c(CYAN, "registry accept <prov>/<model>")} Accept a price quarantine is holding, once checked
   ${c(CYAN, "serve")} [--port 3000]           Start HTTP API server (binds 127.0.0.1)
     --host <address>              Bind address; set KOSHA_PROXY_TOKEN before exposing
+  ${c(CYAN, "nudge")} [off|on|status]         Manage the polite support reminder (off = hide forever)
 
 ${c(BOLD, "CATALOG SOURCE")}
   Without a key, model data comes from models.dev and LiteLLM (${c(CYAN, "community")}).

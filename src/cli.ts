@@ -40,6 +40,7 @@ import {
 	showVersion,
 } from "./cli-commands.js";
 import { c, DIM, RED } from "./cli-format.js";
+import { cmdNudge, maybePrintSupportNudge } from "./cli-nudge.js";
 import { isMainModule } from "./entry.js";
 import { ModelRegistry } from "./registry.js";
 
@@ -213,7 +214,14 @@ async function main(): Promise<void> {
 	}
 
 	// All remaining commands operate on a shared registry instance
-	const registry = new ModelRegistry(await ModelRegistry.loadConfigFile());
+	const config = await ModelRegistry.loadConfigFile();
+
+	if (command === "nudge") {
+		cmdNudge(positional[1], flags, { configNudge: config.nudge });
+		return;
+	}
+
+	const registry = new ModelRegistry(config);
 
 	switch (command) {
 		case "enrich":
@@ -310,6 +318,12 @@ async function main(): Promise<void> {
 			console.error(c(DIM, 'Run "kosha --help" for usage information.'));
 			process.exit(1);
 	}
+
+	maybePrintSupportNudge({
+		command,
+		flags,
+		configNudge: config.nudge,
+	});
 }
 
 // Kick off and handle unhandled rejections with a clean error message when invoked directly

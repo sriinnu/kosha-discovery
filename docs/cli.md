@@ -318,3 +318,13 @@ Provider health
 ```
 
 `--model` scopes the check to those IDs or aliases; every provider route for each is checked, and a model no provider lists any more is reported as `missing`. With `--ci` the exit code is 2 when the gate trips: a missing model, a finding on the model's direct route, or a model whose every route is going away. A reseller retiring one regional copy, like the Bedrock row above, is reported but does not fail the run while the model's own provider still serves it. `--deprecation-window <days>` (default 30) sets how far ahead a sunset counts. Without `--model`, `doctor` reports the whole registry, which is for reading, not for gating, including recent `Pricing anomalies` from `<manifestDir>/anomalies.json` (also included in `--json` as `anomalies`).
+
+### `kosha nudge [off|on|status]`
+
+Controls the polite, opt-out support reminder printed to `stderr` at most once every 30 days after 5 interactive TTY runs. It never prints in CI, pipes, `--json`, `--quiet`, `--raw`, `--ci`, or `serve`.
+
+- `kosha nudge off` — permanently disables the reminder (`~/.kosha/nudge.json`)
+- `kosha nudge on` — re-enables the reminder
+- `kosha nudge status [--json]` — reports whether it is active and why it may be suppressed
+
+You can also disable it via `KOSHA_NO_NUDGE=1`, `DO_NOT_TRACK=1`, or `"nudge": false` in `~/.kosharc.json`.
