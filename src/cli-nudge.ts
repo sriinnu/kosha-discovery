@@ -22,7 +22,7 @@ export const NUDGE_MIN_RUNS = 5;
 export const NUDGE_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** Commands that never emit a reminder. */
-export const SUPPRESSED_COMMANDS = new Set(["serve", "help", "version", "nudge"]);
+export const SUPPRESSED_COMMANDS = new Set(["serve", "mcp", "kosha-mcp", "help", "version", "nudge", "registry"]);
 
 const CI_ENV_VARS = ["CI", "GITHUB_ACTIONS", "BUILDKITE", "CIRCLECI", "GITLAB_CI", "TF_BUILD", "JENKINS_URL"] as const;
 

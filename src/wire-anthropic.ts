@@ -37,7 +37,7 @@ import {
 	claudeSupportsPrefill,
 	type SamplingSupport,
 } from "./claude-generation.js";
-import { redactSecrets } from "./security.js";
+import { redactRequestSecrets } from "./security.js";
 
 // ---------------------------------------------------------------------------
 // OpenAI wire shapes (subset we understand)
@@ -963,7 +963,7 @@ const MAX_SSE_BUFFER_BYTES = 1_048_576;
 export function translateAnthropicStreamToOpenAI(
 	upstream: ReadableStream<Uint8Array>,
 	originalModel: string,
-	options: { includeUsage?: boolean } = {},
+	options: { includeUsage?: boolean; requestSecrets?: readonly (string | undefined)[] } = {},
 ): AnthropicStreamTranslation {
 	const encoder = new TextEncoder();
 	const decoder = new TextDecoder();
@@ -1154,8 +1154,13 @@ export function translateAnthropicStreamToOpenAI(
 						`data: ${JSON.stringify({
 							error: {
 								message:
-									typeof err?.message === "string" ? redactSecrets(err.message) : "anthropic stream error",
-								type: typeof err?.type === "string" ? err.type : "upstream_error",
+									typeof err?.message === "string"
+										? redactRequestSecrets(err.message, options.requestSecrets)
+										: "anthropic stream error",
+								type:
+									typeof err?.type === "string"
+										? redactRequestSecrets(err.type, options.requestSecrets)
+										: "upstream_error",
 							},
 						})}\n\n`,
 					),

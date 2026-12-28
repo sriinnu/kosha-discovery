@@ -49,6 +49,7 @@ interface OpenRouterModel {
 	context_length: number;
 	top_provider: OpenRouterTopProvider;
 	architecture: OpenRouterArchitecture;
+	supported_parameters?: string[];
 	per_request_limits?: Record<string, string> | null;
 	/**
 	 * Deprecation date for the model endpoint (`null` when not deprecated).
@@ -163,18 +164,19 @@ export class OpenRouterDiscoverer extends BaseDiscoverer {
 	 *          or the raw vendor prefix when the creator is unknown.
 	 */
 	private extractOriginProvider(modelId: string): string {
-		const canonical = extractCanonicalOriginProvider(modelId);
+		const cleanedId = modelId.startsWith("~") ? modelId.slice(1) : modelId;
+		const canonical = extractCanonicalOriginProvider(cleanedId);
 		if (canonical) return canonical;
 
-		const slashIndex = modelId.indexOf("/");
+		const slashIndex = cleanedId.indexOf("/");
 		if (slashIndex === -1) {
 			// No vendor prefix — treat the whole ID as the slug
-			return modelId;
+			return cleanedId;
 		}
 
 		// Unknown vendor namespace — return the raw prefix as-is so we still
 		// group by original creator instead of flattening to "openrouter".
-		return modelId.slice(0, slashIndex);
+		return cleanedId.slice(0, slashIndex);
 	}
 
 	/**
@@ -234,12 +236,12 @@ export class OpenRouterDiscoverer extends BaseDiscoverer {
 	}
 
 	/**
-	 * Infer capability flags from architecture modality and model ID.
+	 * Infer capability flags from architecture modality, supported_parameters, and model ID.
 	 */
 	private inferCapabilities(model: OpenRouterModel): string[] {
 		const modality = (model.architecture?.modality ?? "").toLowerCase();
 		const id = model.id.toLowerCase();
-		const capabilities: string[] = [];
+		const capabilities = new Set<string>();
 
 		if (id.includes("embed")) {
 			return ["embedding"];
@@ -250,19 +252,31 @@ export class OpenRouterDiscoverer extends BaseDiscoverer {
 			return ["image_generation"];
 		}
 
-		capabilities.push("chat");
+		capabilities.add("chat");
 
 		// Vision from modality: "text+image" means multimodal input
 		if (modality.includes("image") && modality.includes("text")) {
-			capabilities.push("vision");
+			capabilities.add("vision");
 		}
 
-		// Heuristic: well-known modern chat models support tool use and code
+		// Prefer explicit capabilities reported by OpenRouter's API when present
+		const params = Array.isArray(model.supported_parameters)
+			? new Set(model.supported_parameters.map((p) => p.toLowerCase()))
+			: null;
+		if (params) {
+			if (params.has("tools")) capabilities.add("function_calling");
+			if (params.has("structured_outputs")) capabilities.add("structured_output");
+			if (params.has("reasoning") || params.has("include_reasoning")) capabilities.add("reasoning");
+		}
+
+		// Heuristic fallback for code/NLU and models lacking supported_parameters
 		if (this.isModernChatModel(id)) {
-			capabilities.push("function_calling", "code", "nlu");
+			if (!params) capabilities.add("function_calling");
+			capabilities.add("code");
+			capabilities.add("nlu");
 		}
 
-		return capabilities;
+		return [...capabilities];
 	}
 
 	/**

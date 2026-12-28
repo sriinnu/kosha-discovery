@@ -89,6 +89,36 @@ describe("snapshot catalog", () => {
 		expect(await getSnapshotSeed("nope")).toEqual([]);
 	});
 
+	it("follows GitHub Release 302 redirects to release-assets.githubusercontent.com for json and sig", async () => {
+		const text = JSON.stringify(SNAPSHOT);
+		const assetUrl = "https://release-assets.githubusercontent.com/github-production-release-asset/1/kosha-latest.json";
+		const sigAssetUrl = "https://release-assets.githubusercontent.com/github-production-release-asset/1/kosha-latest.json.sig";
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+			expect(init?.redirect).toBe("manual");
+			const u = String(url);
+			if (u === SNAPSHOT_CATALOG_URL) return new Response(null, { status: 302, headers: { location: assetUrl } });
+			if (u === `${SNAPSHOT_CATALOG_URL}.sig`) return new Response(null, { status: 302, headers: { location: sigAssetUrl } });
+			return snapshotResponse(u, text, { status: 200 });
+		});
+		const anthropic = await getSnapshotSeed("anthropic");
+		expect(anthropic.map((c) => c.id)).toEqual(["claude-opus-5-5", "claude-sonnet-5-5"]);
+	});
+
+	it("rejects redirects to untrusted hosts or non-HTTPS protocols", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+			new Response(null, { status: 302, headers: { location: "https://evil.example.com/kosha-latest.json" } }),
+		);
+		await expect(loadSnapshotCatalog()).rejects.toThrow(/untrusted host/i);
+
+		vi.restoreAllMocks();
+		resetSnapshotCatalogCache();
+		trustTestKey();
+		vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+			new Response(null, { status: 302, headers: { location: "http://release-assets.githubusercontent.com/a" } }),
+		);
+		await expect(loadSnapshotCatalog()).rejects.toThrow(/non-HTTPS/i);
+	});
+
 	it("rejects a payload that is not a snapshot, and retries on the next call", async () => {
 		const fetchSpy = mockFetch({ not: "a snapshot" });
 		await expect(loadSnapshotCatalog()).rejects.toThrow(/providers array/);

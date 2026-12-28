@@ -208,6 +208,13 @@ async function main(): Promise<void> {
 		return;
 	}
 
+	// MCP stdio server does not need the registry pre-loaded or any stdout banner
+	if (command === "mcp" || command === "kosha-mcp") {
+		const { runStdioServer } = await import("./mcp-server.js");
+		runStdioServer();
+		return;
+	}
+
 	// The serve command does not need the registry pre-loaded
 	if (command === "serve") {
 		await cmdServe(flags);

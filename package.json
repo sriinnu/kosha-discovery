@@ -9,10 +9,10 @@
 	"author": "sriinnu",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/sriinnu/kosha-discovery.git"
+		"url": "git+https://github.com/sriinnu/kosha-discovery.git"
 	},
 	"engines": {
-		"node": ">=22"
+		"node": ">=22.12.0"
 	},
 	"keywords": [
 		"ai",
@@ -47,6 +47,7 @@
 	"types": "dist/index.d.ts",
 	"bin": {
 		"kosha": "dist/cli.js",
+		"kosha-discovery": "dist/cli.js",
 		"kosha-mcp": "dist/mcp-server.js"
 	},
 	"exports": {
@@ -127,7 +128,7 @@
 		"LICENSE"
 	],
 	"dependencies": {
-		"@hono/node-server": "^2.1.6",
+		"@hono/node-server": "^2.1.13",
 		"hono": "^5.0.3"
 	},
 	"devDependencies": {

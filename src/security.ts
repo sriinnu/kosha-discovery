@@ -169,7 +169,7 @@ const CREDENTIAL_PATTERNS = [
 	/\bnpm_[A-Za-z0-9]{36,}/,           // npm tokens
 	/\bpypi-[A-Za-z0-9]{50,}/,          // PyPI tokens
 	/\bhf_[A-Za-z0-9]{30,}/,            // Hugging Face tokens
-	/\bBearer\s+[A-Za-z0-9._-]{40,}/,  // Generic bearer tokens in data
+	/\bBearer\s+[A-Za-z0-9._+/=-]{40,}/i, // Generic bearer tokens in data
 ];
 
 /** Redact credential-shaped tokens from error strings surfaced via logs, MCP, or HTTP. */
@@ -177,6 +177,24 @@ export function redactSecrets(text: string): string {
 	let out = text;
 	for (const pattern of CREDENTIAL_PATTERNS) {
 		out = out.replace(new RegExp(pattern.source, `${pattern.flags.replace("g", "")}g`), "[REDACTED]");
+	}
+	return out;
+}
+
+/** Redact known credential patterns plus exact outbound secret values (and their URL-encoded forms). */
+export function redactRequestSecrets(text: string, secrets: readonly (string | undefined)[] = []): string {
+	let out = redactSecrets(text);
+	const seen = new Set<string>();
+	for (const raw of secrets) {
+		if (!raw) continue;
+		const secret = raw.trim();
+		if (secret.length < 6) continue;
+		seen.add(secret);
+		const encoded = encodeURIComponent(secret);
+		if (encoded !== secret && encoded.length >= 6) seen.add(encoded);
+	}
+	for (const secret of [...seen].sort((a, b) => b.length - a.length)) {
+		out = out.split(secret).join("[REDACTED]");
 	}
 	return out;
 }
@@ -214,6 +232,18 @@ const NULL_BYTE_PATTERN = new RegExp(`${String.fromCharCode(0)}|\\\\x00|\\\\u000
 
 /** Long hex-only blobs (64+ hex chars) — potential obfuscated payloads. */
 const HEX_BLOB_PATTERN = /^(0x)?[0-9a-fA-F]{64,}$/;
+
+/** Object keys that legitimately hold fixed-length cryptographic hashes (SHA-256 / SHA-512). */
+const HASH_FIELD_NAMES = new Set(["digest", "sha256", "sha512", "checksum", "etag"]);
+
+/** Exact SHA-256 (64 hex) or SHA-512 (128 hex) hash string with optional algorithm prefix. */
+const CRYPTO_DIGEST_PATTERN = /^(?:(?:sha256|sha512):|0x)?(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{128})$/;
+
+function isAllowedDigestField(path: string, value: string): boolean {
+	const match = /\.([^.[\]]+)$/.exec(path);
+	if (!match?.[1]) return false;
+	return HASH_FIELD_NAMES.has(match[1].toLowerCase()) && CRYPTO_DIGEST_PATTERN.test(value);
+}
 
 /** Prototype pollution key — `__proto__` is the only key that directly
  *  triggers pollution on `JSON.parse` output when merged naively.
@@ -342,6 +372,7 @@ export function scanPayload(obj: unknown, path = "", depth = 0): ThreatHit | und
 	}
 	if (typeof obj === "string") {
 		for (const t of VALUE_THREATS) {
+			if (t.name === "hex_payload" && isAllowedDigestField(path, obj)) continue;
 			if (t.test(obj)) {
 				return { threat: t.name, path, value: obj.length > 80 ? `${obj.slice(0, 80)}…` : obj };
 			}

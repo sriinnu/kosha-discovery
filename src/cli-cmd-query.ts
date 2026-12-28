@@ -25,6 +25,7 @@ import {
 	YELLOW,
 } from "./cli-format.js";
 import { formatDurationCompact } from "./cli-pricing-detail.js";
+import { listUnauthenticatedPlanSchedules } from "./discovery/price-schedules.js";
 import { isRetired } from "./lifecycle.js";
 import { resolvePaygScheduleDiscount, resolvePlanDiscount } from "./pricing-resolve.js";
 import type { ModelRegistry } from "./registry.js";
@@ -539,8 +540,9 @@ export async function cmdOffpeak(registry: ModelRegistry, flags: Record<string, 
 				callable: boolean;
 		  };
 
-	const entries = registry
-		.models({ provider })
+	const registryModels = registry.models({ provider });
+	const presentProviderIds = new Set(registry.providers_list().map((p) => p.id));
+	const fromRegistry = registryModels
 		.filter((model) => !isRetired(model, now) && (model.planSchedule || model.pricing?.schedule))
 		.filter((model) => !mineOnly || registry.routeAccess(model).callable)
 		.flatMap((model): OffpeakCliEntry[] => {
@@ -584,7 +586,29 @@ export async function cmdOffpeak(registry: ModelRegistry, flags: Record<string, 
 					callable: registry.routeAccess(model).callable,
 				},
 			];
-		})
+		});
+	const fromPublicPlans: OffpeakCliEntry[] = mineOnly
+		? []
+		: listUnauthenticatedPlanSchedules(presentProviderIds, provider).map((entry) => {
+				const status = resolvePlanDiscount(entry.planSchedule, now);
+				return {
+					provider: entry.providerId,
+					id: entry.id,
+					type: "plan" as const,
+					isOffPeak: status.isOffPeak,
+					multiplier: status.multiplier,
+					discountPercent: status.discountPercent,
+					offPeakDiscountPercent: status.offPeakDiscountPercent,
+					quotaStretch: status.quotaStretch,
+					nextTransitionAt: status.nextTransitionAt,
+					msUntilTransition: status.msUntilTransition,
+					label: status.label ?? null,
+					notes: status.notes ?? null,
+					source: status.source,
+					callable: false,
+				};
+			});
+	const entries = [...fromRegistry, ...fromPublicPlans]
 		.filter((entry) => !activeOnly || (entry.isOffPeak && entry.multiplier < 1))
 		.sort((a, b) => {
 			if (a.isOffPeak !== b.isOffPeak) return a.isOffPeak ? -1 : 1;
@@ -619,12 +643,14 @@ export async function cmdOffpeak(registry: ModelRegistry, flags: Record<string, 
 		{ header: "Provider", width: 24 },
 		{ header: "Model", width: 26 },
 		{ header: "Type", width: 5 },
+		{ header: "Key", width: 4 },
 		{ header: "Status", width: 9 },
 		{ header: "Active", width: 22 },
 		{ header: "Next Flip", width: 22 },
 	];
 	const rows = entries.map((e) => {
 		const statusStr = e.isOffPeak ? c(GREEN, "off-peak") : c(DIM, "peak");
+		const keyStr = e.callable ? c(GREEN, "yes") : c(DIM, "no");
 		const activeStr = e.isOffPeak
 			? c(GREEN, `${e.discountPercent}% off (${e.multiplier}x)`)
 			: c(DIM, `1.0x (${e.offPeakDiscountPercent}% off-peak)`);
@@ -632,7 +658,7 @@ export async function cmdOffpeak(registry: ModelRegistry, flags: Record<string, 
 			e.msUntilTransition !== null && e.nextTransitionAt !== null
 				? `${e.isOffPeak ? "ends" : "starts"} in ${formatDurationCompact(e.msUntilTransition)}`
 				: "\u2014";
-		return [c(CYAN, e.provider), e.id, e.type, statusStr, activeStr, nextStr];
+		return [c(CYAN, e.provider), e.id, e.type, keyStr, statusStr, activeStr, nextStr];
 	});
 	console.log(renderTable(columns, rows));
 	const activeCount = entries.filter((e) => e.isOffPeak && e.multiplier < 1).length;

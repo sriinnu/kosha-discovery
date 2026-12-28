@@ -12,6 +12,7 @@
  * @module
  */
 
+import { normalizeProviderId } from "../provider-catalog.js";
 import type {
 	ModelCard,
 	ModelMode,
@@ -221,4 +222,45 @@ export function applyPlanSchedules(
 			},
 		};
 	});
+}
+
+export interface PublicPlanScheduleEntry {
+	providerId: string;
+	id: string;
+	planSchedule: PlanDiscountSchedule;
+}
+
+/**
+ * Representative public off-peak plan schedules for providers that are not
+ * currently present in `presentProviderIds` (for example, unauthenticated
+ * subscription plans on a cold zero-key machine). Does not mutate registry state.
+ */
+export function listUnauthenticatedPlanSchedules(
+	presentProviderIds: ReadonlySet<string>,
+	providerFilter?: string,
+	schedules: readonly ScheduledPlanDiscount[] = PLAN_DISCOUNT_SCHEDULES,
+): PublicPlanScheduleEntry[] {
+	const normalizedFilter = providerFilter ? normalizeProviderId(providerFilter) : undefined;
+	const out: PublicPlanScheduleEntry[] = [];
+	const seen = new Set<string>();
+	for (const s of schedules) {
+		if (presentProviderIds.has(s.providerId)) continue;
+		if (normalizedFilter && normalizeProviderId(s.providerId) !== normalizedFilter) continue;
+		const id = s.modelId ?? (s.modelPrefix ? `${s.modelPrefix}*` : "*");
+		const key = `${s.providerId}:${id}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push({
+			providerId: s.providerId,
+			id,
+			planSchedule: {
+				offPeakMultiplier: s.offPeakMultiplier,
+				peakWindows: clonePeakWindows(s.peakWindows),
+				...(s.label !== undefined ? { label: s.label } : {}),
+				...(s.notes !== undefined ? { notes: s.notes } : {}),
+				source: s.source,
+			},
+		});
+	}
+	return out;
 }

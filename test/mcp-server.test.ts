@@ -92,7 +92,11 @@ describe("MCP initialize / ping", () => {
 		);
 		const result = resultOf<{ protocolVersion: string; serverInfo: { name: string; version: string } }>(res);
 		expect(result.protocolVersion).toBe("2025-03-26");
-		expect(result.serverInfo).toEqual({ name: "kosha", version: KOSHA_MCP_VERSION });
+		expect(result.serverInfo).toEqual({
+			name: "kosha",
+			title: "Kosha Model Discovery",
+			version: KOSHA_MCP_VERSION,
+		});
 	});
 
 	it("answers ping with an empty result", async () => {
@@ -124,7 +128,7 @@ describe("MCP initialize / ping", () => {
 			{ jsonrpc: "2.0", id: 12, method: "resources/read", params: { uri: "kosha://nope" } },
 			deps,
 		);
-		expect(missingRes?.error?.code).toBe(-32602);
+		expect(missingRes?.error?.code).toBe(-32002);
 	});
 });
 

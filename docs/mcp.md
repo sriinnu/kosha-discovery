@@ -20,7 +20,7 @@ Any MCP client config (Claude Desktop, Cursor, Zed, …):
 }
 ```
 
-Without a global install, use `npx -y -p @sriinnu/kosha-discovery kosha-mcp` as the command.
+Without a global install, use `npx -y @sriinnu/kosha-discovery mcp` (or `npx -y -p @sriinnu/kosha-discovery kosha-mcp`) as the command.
 
 The registry is loaded lazily on the first tool call, so starting the server has no network side effects (it reads only its own `package.json` for the version). Discovery honours the same credential sources and cache as the CLI (`~/.kosha/`).
 

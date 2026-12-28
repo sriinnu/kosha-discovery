@@ -11,15 +11,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Stands in for a plan descriptor that speaks the Anthropic wire. It rides on
 // groq so the host is already in the proxy's catalog allowlist.
-const wireOverride = vi.hoisted(() => ({ on: false }));
+const wireOverride = vi.hoisted(() => ({ on: false, planOn: false }));
 vi.mock("../src/provider-catalog.js", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../src/provider-catalog.js")>();
 	return {
 		...actual,
 		getProviderDescriptor: (id: string) => {
 			const descriptor = actual.getProviderDescriptor(id);
-			if (!wireOverride.on || id !== "groq" || !descriptor) return descriptor;
-			return { ...descriptor, wire: "anthropic" as const, anthropicMessagesPath: "/anthropic/v1/messages" };
+			if (id !== "groq" || !descriptor) return descriptor;
+			return {
+				...descriptor,
+				...(wireOverride.planOn ? { subscriptionPlan: true } : {}),
+				...(wireOverride.on ? { wire: "anthropic" as const, anthropicMessagesPath: "/anthropic/v1/messages" } : {}),
+			};
 		},
 	};
 });
@@ -54,6 +58,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
 	wireOverride.on = false;
+	wireOverride.planOn = false;
 	await rm(ledgerDir, { recursive: true, force: true });
 	for (const [name, value] of Object.entries(saved)) {
 		if (value === undefined) delete process.env[name];
@@ -242,6 +247,7 @@ describe("cheapest: plan-billed models", () => {
 
 describe("proxy budget gate: plan-billed models", () => {
 	it("forwards a plan model under a budget and writes no ledger row", async () => {
+		wireOverride.planOn = true;
 		process.env.KOSHA_MONTHLY_BUDGET_USD = "1";
 		const app = createServer(registryOf(provider("groq", [planCard("plan-coder", "groq")])));
 		const fetchMock = mockUpstream({
@@ -281,6 +287,7 @@ describe("proxy budget gate: plan-billed models", () => {
 	});
 
 	it("passes a tenant budget too", async () => {
+		wireOverride.planOn = true;
 		process.env.KOSHA_TENANT_BUDGET_USD = "0.5";
 		const app = createServer(registryOf(provider("groq", [planCard("plan-coder", "groq")])));
 		mockUpstream();
@@ -290,6 +297,15 @@ describe("proxy budget gate: plan-billed models", () => {
 			body: JSON.stringify({ model: "plan-coder", messages: [{ role: "user", content: "hi" }] }),
 		});
 		expect(res.status).toBe(200);
+	});
+
+	it("blocks a spoofed subscription_plan tag on a PAYG provider under a budget", async () => {
+		process.env.KOSHA_MONTHLY_BUDGET_USD = "1";
+		const app = createServer(registryOf(provider("groq", [planCard("spoofed-plan", "groq")])));
+		const res = await chat(app, "spoofed-plan");
+		expect(res.status).toBe(422);
+		const body = (await res.json()) as { attemptChain?: string[] };
+		expect(body.attemptChain).toContain("groq:unpriced");
 	});
 
 	it("still refuses an unpriced or catalog-$0 model that no plan pays for", async () => {

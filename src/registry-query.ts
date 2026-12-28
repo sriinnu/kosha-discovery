@@ -151,7 +151,7 @@ export function registryModels(
 	return source.filter((model) => {
 		if (normalizedOriginProvider && normalizeProviderId(model.originProvider) !== normalizedOriginProvider) return false;
 		if (filter?.mode && model.mode !== filter.mode) return false;
-		if (filter?.capability && !model.capabilities.includes(filter.capability)) return false;
+		if (filter?.capability && !modelSupportsRole(model, filter.capability)) return false;
 		return true;
 	});
 }
@@ -314,6 +314,7 @@ export function registryCheapestModels(state: RegistryState, options?: CheapestM
 		(a, b) =>
 			(a.score ?? Number.POSITIVE_INFINITY) - (b.score ?? Number.POSITIVE_INFINITY) ||
 			a.model.provider.localeCompare(b.model.provider) ||
+			(a.model.id.startsWith("~") ? 1 : 0) - (b.model.id.startsWith("~") ? 1 : 0) ||
 			a.model.id.localeCompare(b.model.id),
 	);
 	const byName = (a: CheapestModelMatch, b: CheapestModelMatch) =>
