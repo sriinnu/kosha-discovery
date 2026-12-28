@@ -13,6 +13,25 @@ is tracked separately via `DISCOVERY_SCHEMA_VERSION` (v1 as of 0.8.0).
 
 ## [Unreleased]
 
+## [1.21.1] — 2026-12-28
+
+### Added
+
+- **`npx` binary & MCP launch ergonomics** — Added `bin["kosha-discovery"]` in `package.json` so `npx @sriinnu/kosha-discovery <cmd>` resolves cleanly across npm, PowerShell, and WSL; added `kosha mcp` / `kosha-mcp` CLI subcommands launching stdio MCP before config/registry load; added `runtimeHint: "npx"` and `packageArguments: ["mcp"]` to `server.json`; declared `glama.json` maintainer manifest and added the Glama MCP badge on `README.md` (#156, #158).
+- **MCP tool metadata & validation** — Added `annotations` (`title`, `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), `additionalProperties: false`, enums, and input bounds across all 15 MCP tools; added `serverInfo.title` and `instructions`; added strict `jsonrpc === "2.0"` checks, silent notification handling, `isError: true` for `ToolExecutionError`, and `-32002` for unknown resource URIs (#158).
+- **Cold zero-key CI smoke test** — Added a Linux Node 24 UTC packed-tarball smoke step (`npx --yes --package="$TGZ" kosha-discovery ...`) verifying `offpeak`, `cheapest --capability tool_use`, and `mcp` initialization (#158).
+
+### Fixed
+
+- **Ollama & digest handling** — Read Ollama `capabilities` arrays (`tools`, `thinking`, `vision`, `embedding`) and removed a duplicate branch; exempted exact 64/128-hex values on hash field names (`digest`, `sha256`, `sha512`, `checksum`, `etag`) from `hex_payload` rejection (#158).
+- **Snapshot catalog redirects & verification** — Implemented bounded manual redirects (max 3 hops, HTTPS-only, private/loopback IP blocking, GitHub release asset host pinning for the default URL) and raw-byte Ed25519 signature verification (#158).
+- **Discovery, routing & cold `offpeak`** — Normalized capability aliases such as `tool_use` in `registryModels`, demoted `~`-prefixed router aliases behind pinned IDs on tie-break, parsed OpenRouter `supported_parameters`, stripped leading `~` from `originProvider`, and surfaced public unauthenticated plan schedules on cold zero-key `offpeak` / `kosha_offpeak_status` when not `--mine` / when `includeUncallable` (#158).
+- **Proxy security, streaming & CLI polish** — Checked `requireOperatorToken` before `bodyLimit`, stripped IPv6 brackets from `bindHost`, shared `redactRequestSecrets` across proxy and Anthropic stream errors, required `descriptor?.subscriptionPlan === true` for `isEffectivePlanBilled`, counted `thinking`/`document` blocks in input token estimates, deduplicated `attemptChain` no-credential entries, returned HTTP `499` on client/shutdown abort without poisoning circuit breakers, added `AbortSignal` listener cleanup in `registryWatchDiscovery`, guarded SSE `enqueue`/`close`, aligned `showSplash()` borders, and set `engines.node` to `>=22.12.0` (#158).
+
+### Changed
+
+- **Dependencies & CI** — Upgraded `hono` (`4.13.23` → `5.0.3`, #143), `@hono/node-server` (`2.1.11` → `2.1.13`, #141), SHA-pinned GitHub Actions (`setup-node` `v7.2.0`, `codeql-action` `v4.39.7`, `action-gh-release` `v3.1.0`, #152), and dev toolchain updates (`@biomejs/biome` `2.6.11`, `@types/node` `26.6.12`, `typescript` `7.1.2`, `vite` `8.4.4`, #155).
+
 ## [1.21.0] — 2026-12-27
 
 ### Added
