@@ -67,7 +67,7 @@ import {
 import type { ModelRegistry } from "./registry.js";
 import { parseRouteStrategy, type RouteStrategy } from "./registry-routing.js";
 import { fallbackRegistryCredential, getRegistryCredentialResolver } from "./registry-runtime.js";
-import { redactSecrets } from "./security.js";
+import { redactRequestSecrets } from "./security.js";
 import type { CredentialResult, ModelCard, ModelMode } from "./types.js";
 import {
 	type AnthropicMessagesResponse,
@@ -290,13 +290,31 @@ function isEffectivePlanBilled(
 	credential: CredentialResult,
 ): boolean {
 	if (!isPlanBilled(model)) return false;
-	if (credential.shared !== true) return true;
 	const descriptor = getProviderDescriptor(model.provider);
-	return (
-		descriptor?.subscriptionPlan === true &&
-		Boolean(descriptor.credentialKeyPrefix?.require) &&
-		registry.provider(model.provider)?.authenticated === true
-	);
+	if (descriptor?.subscriptionPlan !== true) return false;
+	if (credential.shared !== true) return true;
+	return Boolean(descriptor.credentialKeyPrefix?.require) && registry.provider(model.provider)?.authenticated === true;
+}
+
+/** Record `<provider>:no-credential` once per provider in `attemptChain`. */
+function pushNoCredentialOnce(attemptChain: string[], provider: string): void {
+	const entry = `${provider}:no-credential`;
+	if (!attemptChain.includes(entry)) attemptChain.push(entry);
+}
+
+/** Account for Anthropic extended-thinking `budget_tokens` in pre-flight budget estimation. */
+function bodyForBudgetEstimate(body: Record<string, unknown>): Record<string, unknown> {
+	const thinking = body.thinking as { type?: unknown; budget_tokens?: unknown } | undefined;
+	if (
+		thinking?.type === "enabled" &&
+		typeof thinking.budget_tokens === "number" &&
+		Number.isFinite(thinking.budget_tokens)
+	) {
+		const minMaxTokens = Math.max(0, Math.floor(thinking.budget_tokens)) + 1024;
+		const existing = typeof body.max_tokens === "number" && Number.isFinite(body.max_tokens) ? body.max_tokens : 0;
+		if (minMaxTokens > existing) return { ...body, max_tokens: minMaxTokens };
+	}
+	return body;
 }
 
 // ---------------------------------------------------------------------------
@@ -1250,7 +1268,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 					? descriptor.credentialEnvVars.join(" or ")
 					: descriptor.primaryCredentialEnvVar;
 				lastNoCred = { provider: model.provider, envHint };
-				attemptChain.push(`${model.provider}:no-credential`);
+				pushNoCredentialOnce(attemptChain, model.provider);
 				continue; // can't call this provider — try the next route
 			}
 			sawCredentialedRoute = true;
@@ -1296,7 +1314,8 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 			// The gate above only knows the cap isn't reached yet. A request
 			// whose own estimate would cross it is refused here, per route, so a
 			// cheaper route can still take it.
-			const routeEstimate = effectivePlanBilled ? 0 : (estimateRequestCost(model, body)?.estimatedUsd ?? 0);
+			const estimateBody = bodyForBudgetEstimate(body);
+			const routeEstimate = effectivePlanBilled ? 0 : (estimateRequestCost(model, estimateBody)?.estimatedUsd ?? 0);
 			const gateRes = await reserveWithBudgetCheck(ctx, hold, routeEstimate, budget, tenantBudget, tenant);
 			if (gateRes.errorResponse) return gateRes.errorResponse;
 			if (gateRes.overCap) {
@@ -1417,6 +1436,12 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				}
 			} catch (err) {
 				releaseTimer();
+				if (ctx.req.raw?.signal?.aborted || shutdownSignal?.aborted) {
+					return new Response(JSON.stringify({ error: "request aborted", attemptChain }), {
+						status: 499,
+						headers: { "content-type": "application/json" },
+					});
+				}
 				attemptChain.push(`${model.provider}:error`);
 				const errLatency = Date.now() - attemptStart;
 				const errorType = err instanceof Error && err.name === "TimeoutError" ? "timeout" : "transport";
@@ -1424,7 +1449,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				bumpProxyMetric(model.provider, false, errLatency);
 				failedProviders.add(model.provider);
 				if (fetchAttempts < MAX_FETCHES) continue; // fail over
-				const message = redactSecrets(err instanceof Error ? err.message : String(err));
+				const message = redactRequestSecrets(err instanceof Error ? err.message : String(err), [bearerToken]);
 				return ctx.json(
 					{ error: `upstream unreachable: ${message}`, resolvedProvider: model.provider, attemptChain },
 					502,
@@ -1589,7 +1614,14 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 					releaseTimer();
 					const aErr = extractAnthropicError(raw);
 					return new Response(
-						JSON.stringify({ error: { ...aErr, message: redactSecrets(aErr.message), code: String(upstream.status) } }),
+						JSON.stringify({
+							error: {
+								...aErr,
+								type: redactRequestSecrets(aErr.type, [bearerToken]),
+								message: redactRequestSecrets(aErr.message, [bearerToken]),
+								code: String(upstream.status),
+							},
+						}),
 						{
 							status: upstream.status,
 							headers: responseHeaders,
@@ -1609,7 +1641,10 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 					}
 					// Estimate now; reconcile when (if) the stream reports usage.
 					recordSpend(null);
-					const { stream, usage } = translateAnthropicStreamToOpenAI(upstream.body, model.id, { includeUsage });
+					const { stream, usage } = translateAnthropicStreamToOpenAI(upstream.body, model.id, {
+						includeUsage,
+						requestSecrets: [bearerToken],
+					});
 					void trackLedgerWrite(
 						usage.then((u) => recordAdjustment(actualCostFromUsage(model, u, "anthropic"))).catch(() => {}),
 					);
@@ -1646,7 +1681,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 			if (!upstream.ok) {
 				releaseTimer();
 				const errText = await upstream.text().catch(() => "");
-				return new Response(redactSecrets(errText), { status: upstream.status, headers: responseHeaders });
+				return new Response(redactRequestSecrets(errText, [bearerToken]), { status: upstream.status, headers: responseHeaders });
 			}
 			if (!upstream.body) {
 				releaseTimer();
@@ -1672,7 +1707,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				} catch (err) {
 					releaseTimer();
 					recordSpend(null);
-					const message = redactSecrets(err instanceof Error ? err.message : String(err));
+					const message = redactRequestSecrets(err instanceof Error ? err.message : String(err), [bearerToken]);
 					return ctx.json(
 						{ error: `upstream body could not be read: ${message}`, resolvedProvider: model.provider, attemptChain },
 						502,
@@ -1967,6 +2002,12 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				});
 			} catch (err) {
 				clearTimeout(upstreamTimer);
+				if (ctx.req.raw?.signal?.aborted || shutdownSignal?.aborted) {
+					return new Response(JSON.stringify({ error: "request aborted", attemptChain }), {
+						status: 499,
+						headers: { "content-type": "application/json" },
+					});
+				}
 				attemptChain.push(`${model.provider}:error`);
 				const errLatency = Date.now() - attemptStart;
 				const errorType = err instanceof Error && err.name === "TimeoutError" ? "timeout" : "transport";
@@ -1974,7 +2015,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				bumpProxyMetric(model.provider, false, errLatency);
 				failedProviders.add(model.provider);
 				if (fetchAttempts < MAX_FETCHES) continue;
-				const message = redactSecrets(err instanceof Error ? err.message : String(err));
+				const message = redactRequestSecrets(err instanceof Error ? err.message : String(err), [bearerToken]);
 				return ctx.json(
 					{ error: `upstream unreachable: ${message}`, resolvedProvider: model.provider, attemptChain },
 					502,
@@ -2071,7 +2112,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				});
 			}
 			if (text === null) return ctx.json({ error: "upstream body could not be read" }, 502);
-			return new Response(upstream.ok ? text : redactSecrets(text), {
+			return new Response(upstream.ok ? text : redactRequestSecrets(text, [bearerToken]), {
 				status: upstream.status,
 				headers: responseHeaders,
 			});
@@ -2206,6 +2247,12 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				});
 			} catch (err) {
 				releaseTimer();
+				if (ctx.req.raw?.signal?.aborted || shutdownSignal?.aborted) {
+					return new Response(JSON.stringify({ error: "request aborted", attemptChain }), {
+						status: 499,
+						headers: { "content-type": "application/json" },
+					});
+				}
 				attemptChain.push(`${model.provider}:error`);
 				const errLatency = Date.now() - attemptStart;
 				const errorType = err instanceof Error && err.name === "TimeoutError" ? "timeout" : "transport";
@@ -2213,7 +2260,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				bumpProxyMetric(model.provider, false, errLatency);
 				failedProviders.add(model.provider);
 				if (fetchAttempts < MAX_FETCHES) continue;
-				const message = redactSecrets(err instanceof Error ? err.message : String(err));
+				const message = redactRequestSecrets(err instanceof Error ? err.message : String(err), [bearerToken]);
 				return ctx.json(
 					{ error: `upstream unreachable: ${message}`, resolvedProvider: model.provider, attemptChain },
 					502,
@@ -2332,7 +2379,7 @@ export function registerProxyRoutes(app: Hono, registry: ModelRegistry, shutdown
 				}
 			}
 			recordRow(actual, "request");
-			return new Response(upstream.ok ? text : redactSecrets(text), {
+			return new Response(upstream.ok ? text : redactRequestSecrets(text, [bearerToken]), {
 				status: upstream.status,
 				headers: responseHeaders,
 			});

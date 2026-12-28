@@ -49,7 +49,7 @@ docker run -p 4141:4141 -e KOSHA_PROXY_TOKEN=<secret> ghcr.io/sriinnu/kosha  # m
 **Claude Code**
 
 ```bash
-claude mcp add kosha -- npx -y @sriinnu/kosha-discovery kosha-mcp
+claude mcp add kosha -- npx -y @sriinnu/kosha-discovery mcp
 ```
 
 **Cursor / Windsurf / Cline / VS Code (`mcp.json`)**
@@ -84,7 +84,7 @@ client = OpenAI(base_url="http://127.0.0.1:4141/proxy/v1", api_key="local")
 resp = client.chat.completions.create(model="kosha:plan[offpeak]", messages=[{"role": "user", "content": "Hello!"}])
 ```
 
-Requires Node.js 22+.
+Requires Node.js 22.12+.
 
 ## Quick start
 

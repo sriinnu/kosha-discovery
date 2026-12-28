@@ -260,14 +260,10 @@ export function createServer(
 	const bootStatus = options.bootStatus ?? { degraded: false };
 
 	app.use("*", browserGuard(options.allowedHosts ?? allowedHostsFromEnv()));
-	// Bounded before any route buffers a body: `req.json()` reads it whole.
-	app.use("/proxy/*", bodyLimit({ maxSize: PROXY_BODY_LIMIT_BYTES, onError: bodyTooLarge }));
-	app.use("/api/refresh", bodyLimit({ maxSize: REFRESH_BODY_LIMIT_BYTES, onError: bodyTooLarge }));
 
 	// ── Operator token gate (opt-in via KOSHA_PROXY_TOKEN) ──────────────
-	// Registered before the routes it protects so it runs first. Covers the
-	// two surfaces that spend money or trigger outbound work on the
-	// operator's behalf: the OpenAI-compatible proxy and manual re-discovery.
+	// Registered before bodyLimit and protected routes so unauthenticated
+	// requests cannot buffer up to 32 MiB before receiving 401.
 	const requireOperatorToken: MiddlewareHandler = async (ctx, next) => {
 		if (!proxyRequestAuthorized({ get: (name) => ctx.req.header(name) })) {
 			return ctx.json(
@@ -286,6 +282,10 @@ export function createServer(
 	};
 	app.use("/proxy/*", requireOperatorToken);
 	app.use("/api/refresh", requireOperatorToken);
+
+	// Bounded before any route buffers a body: `req.json()` reads it whole.
+	app.use("/proxy/*", bodyLimit({ maxSize: PROXY_BODY_LIMIT_BYTES, onError: bodyTooLarge }));
+	app.use("/api/refresh", bodyLimit({ maxSize: REFRESH_BODY_LIMIT_BYTES, onError: bodyTooLarge }));
 
 	registerDiscoveryRoutes(app, registry);
 	registerProxyRoutes(app, registry, shutdownSignal);
@@ -849,7 +849,8 @@ export async function startServer(port = 3000, host?: string): Promise<void> {
 	console.log(`  GET  ${base}/proxy/v1/models`);
 	console.log(`  POST ${base}/proxy/v1/chat/completions`);
 
-	const server = serve({ fetch: app.fetch, port, hostname: bindHost });
+	const listenHost = bindHost.startsWith("[") && bindHost.endsWith("]") ? bindHost.slice(1, -1) : bindHost;
+	const server = serve({ fetch: app.fetch, port, hostname: listenHost });
 
 	const rawAutoRefresh = process.env.KOSHA_AUTO_REFRESH_MS;
 	const autoRefreshMs =

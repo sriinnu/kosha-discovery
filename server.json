@@ -15,9 +15,18 @@
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@sriinnu/kosha-discovery",
       "version": "1.21.0",
+      "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
       },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "valueHint": "mcp",
+          "value": "mcp",
+          "description": "Run the MCP server over stdio. Without this argument the CLI prints usage help."
+        }
+      ],
       "environmentVariables": [
         {
           "name": "ANTHROPIC_API_KEY",

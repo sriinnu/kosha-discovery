@@ -310,7 +310,13 @@ function approximateInputTokens(body: Record<string, unknown>): number {
 					const block = part as Record<string, unknown>;
 					if (block.type === "tool_use" && block.input != null) chars += JSON.stringify(block.input).length;
 					else if (block.type === "tool_result") pending.push(block.content);
-					else if (typeof block.text === "string") chars += block.text.length;
+					else if (block.type === "thinking" && typeof block.thinking === "string") chars += block.thinking.length;
+					else if (block.type === "document") {
+						const src = block.source as { data?: unknown; url?: unknown } | undefined;
+						if (typeof src?.data === "string") chars += src.data.length;
+						else if (typeof src?.url === "string") chars += src.url.length;
+						else chars += JSON.stringify(block).length;
+					} else if (typeof block.text === "string") chars += block.text.length;
 					else if (block.type === "image_url" || block.type === "input_image" || block.type === "image") images += 1;
 				}
 			}

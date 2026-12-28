@@ -708,7 +708,10 @@ describe("CLI, Discovery snapshot round-trip, and MCP off-peak surfaces", () => 
 		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 		await cmdOffpeak(registry, { json: true, active: true });
 		const cliPayload = JSON.parse(String(logSpy.mock.calls[0]?.[0] ?? "{}"));
-		expect(cliPayload.count).toBe(2);
+		// Includes the 2 loaded models plus public unauthenticated plan schedules for absent plan providers.
+		expect(cliPayload.count).toBeGreaterThanOrEqual(2);
+		const loadedEntries = cliPayload.entries.filter((e: { callable: boolean }) => e.callable);
+		expect(loadedEntries).toHaveLength(2);
 		expect(cliPayload.entries[0]).toMatchObject({
 			provider: "alibaba-token-plan",
 			id: "qwen3.8-max",
@@ -716,8 +719,17 @@ describe("CLI, Discovery snapshot round-trip, and MCP off-peak surfaces", () => 
 			isOffPeak: true,
 			multiplier: 0.4,
 			discountPercent: 60,
+			callable: true,
 		});
-		expect(cliPayload.entries[1]).not.toHaveProperty("quotaStretch");
+		expect(
+			cliPayload.entries.find((e: { provider: string; id: string }) => e.provider === "deepseek" && e.id === "deepseek-v4-pro"),
+		).not.toHaveProperty("quotaStretch");
+		expect(cliPayload.entries.some((e: { callable: boolean; type: string }) => !e.callable && e.type === "plan")).toBe(true);
+
+		logSpy.mockClear();
+		await cmdOffpeak(registry, { json: true, active: true, mine: true });
+		const minePayload = JSON.parse(String(logSpy.mock.calls[0]?.[0] ?? "{}"));
+		expect(minePayload.count).toBe(2);
 
 		logSpy.mockClear();
 		await cmdOffpeak(registry, { provider: "deepseek" });

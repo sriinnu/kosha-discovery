@@ -25,6 +25,7 @@ interface OllamaModel {
 	size: number;
 	digest: string;
 	details: OllamaModelDetails;
+	capabilities?: string[];
 }
 
 /** Response shape from `GET /api/tags`. */
@@ -151,35 +152,35 @@ export class OllamaDiscoverer extends BaseDiscoverer {
 	}
 
 	/**
-	 * Infer capabilities from the model name and Ollama-provided family metadata.
+	 * Infer capabilities from Ollama's reported `capabilities` array (when present),
+	 * model families, and model name.
 	 */
 	private inferCapabilities(model: OllamaModel): string[] {
 		const name = model.name.toLowerCase();
 		const families = Array.isArray(model.details?.families) ? model.details.families : [];
+		const reported = Array.isArray(model.capabilities)
+			? new Set(model.capabilities.map((c) => c.toLowerCase()))
+			: null;
 
-		// Embedding models — detected by common naming patterns:
-		// "nomic-embed-text", "mxbai-embed-large", "all-minilm", etc.
-		if (this.isEmbeddingModel(name)) {
+		// Embedding models — detected by reported capability or common naming patterns
+		if (reported?.has("embedding") || this.isEmbeddingModel(name)) {
 			return ["embedding"];
 		}
 
-		const capabilities: string[] = ["chat"];
+		const capabilities = new Set<string>(["chat", "code"]);
 
-		// Code-focused models (codestral, deepseek-coder, starcoder, codellama)
-		if (name.includes("code") || name.includes("coder") || name.includes("starcoder") || name.includes("codellama")) {
-			capabilities.push("code");
-		} else {
-			// Most general-purpose local models (llama, qwen, mistral) handle code too
-			capabilities.push("code");
+		if (reported) {
+			if (reported.has("tools")) capabilities.add("function_calling");
+			if (reported.has("thinking")) capabilities.add("reasoning");
+			if (reported.has("vision")) capabilities.add("vision");
 		}
 
-		// Vision support: Ollama reports model families (e.g. "clip") in metadata;
-		// also detect by well-known multimodal model names
+		// Vision fallback from model family/name metadata when `capabilities` is absent
 		if (families.includes("clip") || name.includes("llava") || name.includes("vision")) {
-			capabilities.push("vision");
+			capabilities.add("vision");
 		}
 
-		return capabilities;
+		return [...capabilities];
 	}
 
 	/**

@@ -397,7 +397,7 @@ export class ModelRegistry {
 	}
 
 	/** Stream live discovery deltas through an async iterator. */
-	watchDiscovery(options?: { sinceCursor?: string | null }): AsyncGenerator<DiscoveryDeltaV1, void, void> {
+	watchDiscovery(options?: { sinceCursor?: string | null; signal?: AbortSignal }): AsyncGenerator<DiscoveryDeltaV1, void, void> {
 		return registryWatchDiscovery(this.state, options);
 	}
 

@@ -6,7 +6,7 @@
  * @module
  */
 
-import { assertCleanPayload, redactSecrets } from "../security.js";
+import { assertCleanPayload, redactRequestSecrets as redactExactSecrets } from "../security.js";
 import type { CredentialResult, ModelCard, ModelPricing, ProviderDiscoverer } from "../types.js";
 import { isPlanBilled } from "./free-tier.js";
 import { evidenceFrom, type PriceEvidence } from "./price-evidence.js";
@@ -84,16 +84,7 @@ export function extractRequestSecrets(url: string, headers?: Record<string, stri
 
 /** Redact known key patterns plus any exact outbound request secrets from text. */
 function redactRequestSecrets(raw: string, requestSecrets: readonly string[] = []): string {
-	let redacted = redactSecrets(raw).replace(API_KEY_PATTERN, "[REDACTED]");
-	for (const secret of requestSecrets) {
-		if (secret.length < 6) continue;
-		redacted = redacted.split(secret).join("[REDACTED]");
-		const encoded = encodeURIComponent(secret);
-		if (encoded !== secret && encoded.length >= 6) {
-			redacted = redacted.split(encoded).join("[REDACTED]");
-		}
-	}
-	return redacted;
+	return redactExactSecrets(raw, requestSecrets).replace(API_KEY_PATTERN, "[REDACTED]");
 }
 
 /** Redact secrets on an error instance while preserving its errno code when present. */

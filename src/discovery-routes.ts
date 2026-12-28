@@ -193,30 +193,61 @@ function streamDiscoveryEvents(
 	signal: AbortSignal,
 ): ReadableStream<Uint8Array> {
 	const encoder = new TextEncoder();
-	const iterator = registry.watchDiscovery({ sinceCursor });
+	const streamAbort = new AbortController();
+	const onUpstreamAbort = () => streamAbort.abort();
+	if (signal.aborted) streamAbort.abort();
+	else signal.addEventListener("abort", onUpstreamAbort, { once: true });
+
+	const iterator = registry.watchDiscovery({ sinceCursor, signal: streamAbort.signal });
 
 	return new ReadableStream<Uint8Array>({
 		async start(controller) {
-			const abort = async () => {
-				await iterator.return?.();
-				controller.close();
+			let closed = false;
+			const safeClose = () => {
+				if (closed) return;
+				closed = true;
+				try {
+					controller.close();
+				} catch {
+					// Already cancelled or closed by consumer.
+				}
 			};
-
-			signal.addEventListener("abort", abort, { once: true });
+			const safeEnqueue = (chunk: Uint8Array): boolean => {
+				if (closed || streamAbort.signal.aborted) return false;
+				try {
+					controller.enqueue(chunk);
+					return true;
+				} catch {
+					closed = true;
+					streamAbort.abort();
+					return false;
+				}
+			};
+			const onAbort = () => {
+				streamAbort.abort();
+				safeClose();
+			};
+			streamAbort.signal.addEventListener("abort", onAbort, { once: true });
 			try {
 				for await (const delta of iterator) {
 					const payload = `event: delta\ndata: ${JSON.stringify(delta)}\n\n`;
-					controller.enqueue(encoder.encode(payload));
+					if (!safeEnqueue(encoder.encode(payload))) break;
 				}
+				safeClose();
 			} catch (error) {
-				const payload = `event: error\ndata: ${JSON.stringify({ message: error instanceof Error ? error.message : String(error) })}\n\n`;
-				controller.enqueue(encoder.encode(payload));
-				controller.close();
+				if (!streamAbort.signal.aborted) {
+					const payload = `event: error\ndata: ${JSON.stringify({ message: error instanceof Error ? error.message : String(error) })}\n\n`;
+					safeEnqueue(encoder.encode(payload));
+				}
+				safeClose();
 			} finally {
-				signal.removeEventListener("abort", abort);
+				signal.removeEventListener("abort", onUpstreamAbort);
+				streamAbort.signal.removeEventListener("abort", onAbort);
 			}
 		},
 		async cancel() {
+			streamAbort.abort();
+			signal.removeEventListener("abort", onUpstreamAbort);
 			await iterator.return?.();
 		},
 	});

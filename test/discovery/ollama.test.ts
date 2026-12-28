@@ -17,7 +17,8 @@ const mockTagsResponse = {
 			model: "llama3.1:8b",
 			modified_at: "2024-07-23T00:00:00Z",
 			size: 4_661_224_676,
-			digest: "abc123",
+			digest: "d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911",
+			capabilities: ["completion", "vision", "tools", "thinking"],
 			details: {
 				families: ["llama"],
 				parameter_size: "8B",
@@ -81,7 +82,7 @@ const mockPsResponse = {
 			name: "llama3.1:8b",
 			model: "llama3.1:8b",
 			size: 4_661_224_676,
-			digest: "abc123",
+			digest: "d63f830f28d515fefea546f213fca7a75e9dd5176ef51a6deabc952d1c99a911",
 			expires_at: "2025-01-01T00:10:00Z",
 		},
 	],
@@ -96,6 +97,23 @@ describe("OllamaDiscoverer", () => {
 		expect(discoverer.providerId).toBe("ollama");
 		expect(discoverer.providerName).toBe("Ollama (Local)");
 		expect(discoverer.baseUrl).toBe("http://localhost:11434");
+	});
+
+	it("maps real 64-hex digests and Ollama capabilities array cleanly", async () => {
+		mockFetch({
+			"http://localhost:11434/api/ps": {
+				status: 200,
+				body: mockPsResponse,
+			},
+			"http://localhost:11434/api/tags": {
+				status: 200,
+				body: mockTagsResponse,
+			},
+		});
+		const cards = await discoverer.discover(credential);
+		const llama = cards.find((c) => c.id === "llama3.1:8b");
+		expect(llama).toBeDefined();
+		expect(llama?.capabilities).toEqual(expect.arrayContaining(["chat", "function_calling", "reasoning", "vision"]));
 	});
 
 	it("should accept custom base URL", () => {

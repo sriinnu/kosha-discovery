@@ -63,6 +63,32 @@ jobs:
       - name: Package smoke
         run: npm pack --dry-run
 
+      - name: Cold zero-key packed tarball smoke
+        if: matrix.node == 24 && matrix.tz == 'UTC'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SMOKE_DIR="$(mktemp -d)"
+          COLD_HOME="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_DIR" "$COLD_HOME"' EXIT
+          npm pack --pack-destination "$SMOKE_DIR" >/dev/null
+          TGZ="$(ls "$SMOKE_DIR"/sriinnu-kosha-discovery-*.tgz)"
+          env -i HOME="$COLD_HOME" PATH="$(dirname "$(command -v node)"):$PATH" TERM=dumb \
+            npx --yes --package="$TGZ" kosha-discovery offpeak --json | node -e '
+              const j = JSON.parse(require("fs").readFileSync(0, "utf8"));
+              if (!Array.isArray(j.entries) || !j.entries.some(e => e.type === "plan")) {
+                throw new Error("Expected public plan schedules in cold offpeak output");
+              }
+            '
+          env -i HOME="$COLD_HOME" PATH="$(dirname "$(command -v node)"):$PATH" TERM=dumb \
+            npx --yes --package="$TGZ" kosha-discovery cheapest --capability tool_use --json >/dev/null
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci-smoke","version":"1"}}}' \
+            | env -i HOME="$COLD_HOME" PATH="$(dirname "$(command -v node)"):$PATH" TERM=dumb \
+              npx --yes --package="$TGZ" kosha-discovery mcp | node -e '
+              const j = JSON.parse(require("fs").readFileSync(0, "utf8").trim());
+              if (!j.result?.serverInfo?.version) throw new Error("Missing serverInfo.version");
+            '
+
   windows:
     name: test (windows, node 24)
     runs-on: windows-latest

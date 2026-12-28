@@ -35,6 +35,7 @@
 
 import { createRequire } from "node:module";
 import { computeContextStrategy } from "./context-strategy.js";
+import { listUnauthenticatedPlanSchedules } from "./discovery/price-schedules.js";
 import { isMainModule } from "./entry.js";
 import { newestModels } from "./newest.js";
 import {
@@ -93,14 +94,29 @@ export interface JsonRpcMessage {
 	error?: { code: number; message: string };
 }
 
-/** Standard JSON-RPC 2.0 error codes used by this server. */
+/** Standard JSON-RPC 2.0 & MCP error codes used by this server. */
 const JSON_RPC = {
 	PARSE_ERROR: -32700,
 	INVALID_REQUEST: -32600,
 	METHOD_NOT_FOUND: -32601,
 	INVALID_PARAMS: -32602,
 	INTERNAL_ERROR: -32603,
+	RESOURCE_NOT_FOUND: -32002,
 } as const;
+
+/** Shared model mode enum used by tool input schemas. */
+const MODEL_MODE_ENUM = ["chat", "embedding", "image", "video", "audio", "moderation", "rerank", "judgment"] as const;
+
+/** Read-only query tool annotation defaults. */
+const READ_ONLY_ANNOTATIONS = {
+	readOnlyHint: true,
+	destructiveHint: false,
+	idempotentHint: true,
+	openWorldHint: false,
+} as const;
+
+/** Thrown for tool-level execution failures (not found, unpriced) -> MCP `isError: true`. */
+class ToolExecutionError extends Error {}
 
 // ---------------------------------------------------------------------------
 // Tool definitions (MCP schema)
@@ -111,20 +127,28 @@ export const TOOLS = [
 		name: "kosha_query_models",
 		description:
 			"List AI models from the local kosha registry. Optionally filter by provider, mode, or capability tag. Returns id, provider, name, mode, context window, capabilities, and pricing.",
+		annotations: { title: "Query Models", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
+			additionalProperties: false,
 			properties: {
 				provider: { type: "string", description: "Provider ID (e.g. anthropic, openai, groq, openrouter)" },
 				mode: {
 					type: "string",
-					enum: ["chat", "embedding", "image", "video", "audio", "moderation", "rerank", "judgment"],
+					enum: [...MODEL_MODE_ENUM],
 					description: "Primary model mode",
 				},
 				capability: {
 					type: "string",
 					description: "Capability tag (e.g. vision, tool_use, code, reasoning)",
 				},
-				limit: { type: "number", description: "Max results to return (default 20)" },
+				limit: {
+					type: "integer",
+					minimum: 1,
+					maximum: 200,
+					default: 20,
+					description: "Max results to return (default 20)",
+				},
 			},
 		},
 	},
@@ -132,11 +156,14 @@ export const TOOLS = [
 		name: "kosha_cheapest_model",
 		description:
 			"Find the cheapest AI model you can call now (a key it accepted, or a local runtime that answered) that meets your requirements. Returns ranked matches with per-million token pricing. When a cheaper route needs a key you don't have, it comes back as cheapestOverall with a toCall hint naming the env var. Models a subscription plan already pays for come back separately in includedInPlans, never ranked as free. Use this before routing a request to pick the most cost-effective option.",
+		annotations: { title: "Find Cheapest Model", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
+			additionalProperties: false,
 			properties: {
 				include_uncallable: {
 					type: "boolean",
+					default: false,
 					description:
 						"Also rank routes you can't call now (no key, a refused key, a runtime that is down); each row says callable and why not. Default false.",
 				},
@@ -146,10 +173,17 @@ export const TOOLS = [
 				},
 				min_context_k: {
 					type: "number",
+					minimum: 0,
 					description: "Minimum context window in thousands of tokens (e.g. 128 means 128k)",
 				},
 				provider: { type: "string", description: "Pin to a specific provider" },
-				limit: { type: "number", description: "Number of ranked results (default 5)" },
+				limit: {
+					type: "integer",
+					minimum: 1,
+					maximum: 200,
+					default: 5,
+					description: "Number of ranked results (default 5)",
+				},
 			},
 		},
 	},
@@ -157,11 +191,14 @@ export const TOOLS = [
 		name: "kosha_ranked_routes",
 		description:
 			"Rank chat-model routes you can call now by strategy: cheapest (price only), fastest (observed p95 latency), reliable (circuit-breaker state plus timeout / auth-error history), or balanced (weighted blend of all three). Providers whose breaker is open always sort last, so the result doubles as a failover order. Accepts the same filters as kosha_cheapest_model, include_uncallable included.",
+		annotations: { title: "Rank Routes by Strategy", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
+			additionalProperties: false,
 			properties: {
 				include_uncallable: {
 					type: "boolean",
+					default: false,
 					description: "Also rank routes you can't call now; each row says callable and why not. Default false.",
 				},
 				strategy: {
@@ -170,9 +207,19 @@ export const TOOLS = [
 					description: "Ranking strategy",
 				},
 				capability: { type: "string", description: "Required capability tag (e.g. tool_use, vision)" },
-				min_context_k: { type: "number", description: "Minimum context window in thousands of tokens" },
+				min_context_k: {
+					type: "number",
+					minimum: 0,
+					description: "Minimum context window in thousands of tokens",
+				},
 				provider: { type: "string", description: "Pin to a specific provider" },
-				limit: { type: "number", description: "Number of ranked results (default 5)" },
+				limit: {
+					type: "integer",
+					minimum: 1,
+					maximum: 200,
+					default: 5,
+					description: "Number of ranked results (default 5)",
+				},
 			},
 			required: ["strategy"],
 		},
@@ -181,11 +228,14 @@ export const TOOLS = [
 		name: "kosha_model_detail",
 		description:
 			"Get full details for a specific model — pricing, capabilities, context window, tool dialect, structured output modes, status, and deprecation info.",
+		annotations: { title: "Get Model Detail", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
+			additionalProperties: false,
 			properties: {
 				model: {
 					type: "string",
+					minLength: 1,
 					description: "Model ID or alias (e.g. sonnet, claude-sonnet-5, gpt-4o, deepseek-v3)",
 				},
 			},
@@ -196,14 +246,24 @@ export const TOOLS = [
 		name: "kosha_newest_models",
 		description:
 			"The newest models, newest first, one row per model on its maker's own route. A model with no catalog release date is dated by another route that has one, then by the day kosha first saw it; `dateSource` says which. Use it to answer 'what's new' or to check that a just-released model is known.",
+		annotations: { title: "List Newest Models", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
+			additionalProperties: false,
 			properties: {
-				days: { type: "number", description: "Window in days (default 30)" },
-				limit: { type: "number", description: "Maximum rows (default 25)" },
+				days: { type: "integer", minimum: 1, maximum: 3650, default: 30, description: "Window in days (default 30)" },
+				limit: { type: "integer", minimum: 1, maximum: 200, default: 25, description: "Maximum rows (default 25)" },
 				provider: { type: "string", description: "Only this serving provider" },
-				mode: { type: "string", description: "Only this mode (chat, embedding, image, ...)" },
-				include_resellers: { type: "boolean", description: "Every route, not just the maker's (default false)" },
+				mode: {
+					type: "string",
+					enum: [...MODEL_MODE_ENUM],
+					description: "Only this mode (chat, embedding, image, ...)",
+				},
+				include_resellers: {
+					type: "boolean",
+					default: false,
+					description: "Every route, not just the maker's (default false)",
+				},
 			},
 		},
 	},
@@ -211,10 +271,12 @@ export const TOOLS = [
 		name: "kosha_model_routes",
 		description:
 			"List all serving-layer routes for a model (direct provider, OpenRouter, Bedrock, Vertex, etc.) with pricing per route. Useful for finding the cheapest or most available path to a specific model.",
+		annotations: { title: "List Model Routes", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
+			additionalProperties: false,
 			properties: {
-				model: { type: "string", description: "Model ID or alias" },
+				model: { type: "string", minLength: 1, description: "Model ID or alias" },
 			},
 			required: ["model"],
 		},
@@ -222,11 +284,14 @@ export const TOOLS = [
 	{
 		name: "kosha_resolve_alias",
 		description: "Resolve a model alias or short name to its canonical ID and provider.",
+		annotations: { title: "Resolve Model Alias", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
+			additionalProperties: false,
 			properties: {
 				alias: {
 					type: "string",
+					minLength: 1,
 					description: "Short name or alias (e.g. sonnet, opus, haiku, gpt-4o-mini, gemini-flash)",
 				},
 			},
@@ -237,8 +302,10 @@ export const TOOLS = [
 		name: "kosha_provider_health",
 		description:
 			"Get authentication and health status for all discovered providers. Shows which providers are active, which need credentials, and any recent discovery errors.",
+		annotations: { title: "Get Provider Health", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
+			additionalProperties: false,
 			properties: {
 				provider: { type: "string", description: "Filter to a specific provider ID" },
 			},
@@ -248,17 +315,27 @@ export const TOOLS = [
 		name: "kosha_context_strategy",
 		description:
 			"Advise on context management for a long-running conversation. Given a model and current token usage, returns ranked options (continue, enable prompt cache, compact + continue, switch to long-context tier, switch model, batch offload) with rough cost-per-turn math. Useful before deciding whether to summarize, swap models, or just keep going.",
+		annotations: { title: "Advise Context Strategy", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
+			additionalProperties: false,
 			properties: {
-				model: { type: "string", description: "Model ID or alias the caller is currently using" },
-				current_tokens: { type: "number", description: "Approximate token count of the conversation so far" },
+				model: { type: "string", minLength: 1, description: "Model ID or alias the caller is currently using" },
+				current_tokens: {
+					type: "integer",
+					minimum: 0,
+					description: "Approximate token count of the conversation so far",
+				},
 				expected_output_tokens: {
-					type: "number",
+					type: "integer",
+					minimum: 0,
+					default: 1024,
 					description: "Tokens the next reply is expected to produce (default 1024)",
 				},
 				expected_remaining_turns: {
-					type: "number",
+					type: "integer",
+					minimum: 1,
+					default: 5,
 					description: "How many more turns the caller plans (default 5)",
 				},
 			},
@@ -269,12 +346,15 @@ export const TOOLS = [
 		name: "kosha_compare_models",
 		description:
 			"Compare two or more models side-by-side: resolved pricing (active tier/band/schedule), context window, max output, capabilities, prompt-cache behavior, and lifecycle status.",
+		annotations: { title: "Compare Models", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
+			additionalProperties: false,
 			properties: {
 				models: {
 					type: "array",
-					items: { type: "string" },
+					minItems: 1,
+					items: { type: "string", minLength: 1 },
 					description: "List of model IDs, aliases, or provider/model pairs to compare",
 				},
 			},
@@ -285,17 +365,36 @@ export const TOOLS = [
 		name: "kosha_estimate_cost",
 		description:
 			"Estimate the USD cost of a single request for a model given input, output, cache-read, and cache-write token counts (applying long-context bands, active schedules, and optional service_tier).",
+		annotations: { title: "Estimate Request Cost", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
+			additionalProperties: false,
 			properties: {
-				model: { type: "string", description: "Model ID or alias" },
-				input_tokens: { type: "number", description: "Uncached input token count" },
-				output_tokens: { type: "number", description: "Output token count (default 0)" },
-				reasoning_tokens: { type: "number", description: "Reasoning output token count (default 0)" },
-				cache_read_tokens: { type: "number", description: "Cached input tokens read (default 0)" },
-				cache_write_tokens: { type: "number", description: "Cached input tokens written (default 0)" },
+				model: { type: "string", minLength: 1, description: "Model ID or alias" },
+				input_tokens: { type: "integer", minimum: 0, description: "Uncached input token count" },
+				output_tokens: { type: "integer", minimum: 0, default: 0, description: "Output token count (default 0)" },
+				reasoning_tokens: {
+					type: "integer",
+					minimum: 0,
+					default: 0,
+					description: "Reasoning output token count (default 0)",
+				},
+				cache_read_tokens: {
+					type: "integer",
+					minimum: 0,
+					default: 0,
+					description: "Cached input tokens read (default 0)",
+				},
+				cache_write_tokens: {
+					type: "integer",
+					minimum: 0,
+					default: 0,
+					description: "Cached input tokens written (default 0)",
+				},
 				cache_write_1h_tokens: {
-					type: "number",
+					type: "integer",
+					minimum: 0,
+					default: 0,
 					description: "Subset of cache_write_tokens billed at the 1-hour write rate (default 0)",
 				},
 				service_tier: { type: "string", description: "Optional service tier (e.g. flex, priority)" },
@@ -306,11 +405,19 @@ export const TOOLS = [
 	{
 		name: "kosha_pricing_anomalies",
 		description: "List unexpected (>25%) pricing changes detected across catalog refreshes.",
+		annotations: { title: "List Pricing Anomalies", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
+			additionalProperties: false,
 			properties: {
 				provider: { type: "string", description: "Filter anomalies to a serving provider ID" },
-				limit: { type: "number", description: "Maximum number of anomalies to return (default 50)" },
+				limit: {
+					type: "integer",
+					minimum: 1,
+					maximum: 200,
+					default: 50,
+					description: "Maximum number of anomalies to return (default 50)",
+				},
 			},
 		},
 	},
@@ -318,10 +425,16 @@ export const TOOLS = [
 		name: "kosha_list_providers",
 		description:
 			"List all discovered providers with model counts, credential status, prompt-cache behavior, and runtime circuit-breaker health.",
+		annotations: { title: "List Providers", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
+			additionalProperties: false,
 			properties: {
-				authenticated_only: { type: "boolean", description: "Only return authenticated providers (default false)" },
+				authenticated_only: {
+					type: "boolean",
+					default: false,
+					description: "Only return authenticated providers (default false)",
+				},
 			},
 		},
 	},
@@ -329,13 +442,29 @@ export const TOOLS = [
 		name: "kosha_offpeak_status",
 		description:
 			"Show active and upcoming off-peak discounts across subscription plans (quota multiplier & stretch) and pay-as-you-go time-of-day pricing schedules.",
+		annotations: { title: "Get Off-Peak Discounts", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
+			additionalProperties: false,
 			properties: {
 				provider: { type: "string", description: "Filter by serving provider ID" },
-				active_only: { type: "boolean", description: "Only return models currently off-peak (default false)" },
-				include_uncallable: { type: "boolean", description: "Include routes without working credentials (default true)" },
-				limit: { type: "number", description: "Maximum number of entries to return (default 50)" },
+				active_only: {
+					type: "boolean",
+					default: false,
+					description: "Only return models currently off-peak (default false)",
+				},
+				include_uncallable: {
+					type: "boolean",
+					default: true,
+					description: "Include routes without working credentials (default true)",
+				},
+				limit: {
+					type: "integer",
+					minimum: 1,
+					maximum: 200,
+					default: 50,
+					description: "Maximum number of entries to return (default 50)",
+				},
 			},
 		},
 	},
@@ -343,8 +472,16 @@ export const TOOLS = [
 		name: "kosha_refresh_registry",
 		description:
 			"Force a live refresh of the registry cache (all providers or a single provider ID) and report updated counts and any redacted errors.",
+		annotations: {
+			title: "Refresh Registry Cache",
+			readOnlyHint: false,
+			destructiveHint: false,
+			idempotentHint: true,
+			openWorldHint: true,
+		},
 		inputSchema: {
 			type: "object",
+			additionalProperties: false,
 			properties: {
 				provider: { type: "string", description: "Optional provider ID to scope the refresh" },
 			},
@@ -631,7 +768,7 @@ export async function callTool(
 				throw new ToolInputError("model must be a non-empty string");
 			}
 			const model = reg.model(args.model);
-			if (!model) return { error: `model '${args.model}' not found` };
+			if (!model) throw new ToolExecutionError(`model '${args.model}' not found`);
 			const provider = reg.provider(model.provider);
 			const priceWarnings = (model.rawCapabilities ?? []).filter(
 				(c) =>
@@ -652,7 +789,7 @@ export async function callTool(
 				throw new ToolInputError("model must be a non-empty string");
 			}
 			const routes = reg.modelRouteInfo(args.model);
-			if (routes.length === 0) return { error: `model '${args.model}' not found` };
+			if (routes.length === 0) throw new ToolExecutionError(`model '${args.model}' not found`);
 			const now = Date.now();
 			return routes.map((r) => ({
 				provider: r.provider,
@@ -705,11 +842,11 @@ export async function callTool(
 			const modelId = optionalStringArg(args.model, "model");
 			if (!modelId) throw new ToolInputError("model must be a non-empty string");
 			const currentTokens = typeof args.current_tokens === "number" ? args.current_tokens : undefined;
-			if (currentTokens === undefined || currentTokens < 0) {
-				return { error: "current_tokens must be a non-negative number" };
+			if (currentTokens === undefined || !Number.isFinite(currentTokens) || currentTokens < 0) {
+				throw new ToolInputError("current_tokens must be a non-negative finite number");
 			}
 			const model = reg.model(modelId);
-			if (!model) return { error: `model '${modelId}' not found` };
+			if (!model) throw new ToolExecutionError(`model '${modelId}' not found`);
 
 			// Alternatives must hold the conversation, so that filter goes into
 			// the query; filtering the 20 cheapest after the fact found none.
@@ -770,8 +907,8 @@ export async function callTool(
 				throw new ToolInputError("model is required");
 			}
 			const model = reg.model(args.model);
-			if (!model) return { error: `model '${args.model}' not found` };
-			if (!model.pricing) return { error: `model '${model.id}' has no pricing data` };
+			if (!model) throw new ToolExecutionError(`model '${args.model}' not found`);
+			if (!model.pricing) throw new ToolExecutionError(`model '${model.id}' has no pricing data`);
 			const readNonNeg = (raw: unknown, name: string, fallback: number | undefined = 0): number => {
 				if (raw === undefined) {
 					if (fallback === undefined) throw new ToolInputError(`${name} must be a non-negative finite number`);
@@ -878,7 +1015,8 @@ export async function callTool(
 						source: string;
 				  });
 
-			const allEntries = reg
+			const presentProviderIds = new Set(reg.providers_list().map((p) => p.id));
+			const fromRegistry = reg
 				.models({ provider })
 				.filter((m) => !isRetired(m, now) && (m.planSchedule || m.pricing?.schedule))
 				.filter((m) => includeUncallable || reg.routeAccess(m).callable)
@@ -918,7 +1056,28 @@ export async function callTool(
 							source: payg.source,
 						},
 					];
-				})
+				});
+			const fromPublicPlans: OffpeakMcpEntry[] = includeUncallable
+				? listUnauthenticatedPlanSchedules(presentProviderIds, provider).map((entry) => {
+						const planDiscount = resolvePlanDiscount(entry.planSchedule, now);
+						return {
+							id: entry.id,
+							provider: entry.providerId,
+							type: "plan" as const,
+							multiplier: planDiscount.multiplier,
+							discountPercent: planDiscount.discountPercent,
+							...accessFields({
+								callable: false,
+								credentialSource: "none",
+								keyVerified: false,
+								uncallableReason: "no-key",
+								model: { provider: entry.providerId },
+							}),
+							planDiscount,
+						};
+					})
+				: [];
+			const allEntries = [...fromRegistry, ...fromPublicPlans]
 				.filter((entry) => {
 					if (!activeOnly) return true;
 					const isOff = entry.type === "plan" ? entry.planDiscount.isOffPeak : entry.scheduleStatus.isOffPeak;
@@ -1018,7 +1177,7 @@ export async function handleJsonRpc(msg: JsonRpcMessage, deps: McpDeps = default
 		return fail(null, JSON_RPC.INVALID_REQUEST, "Invalid Request");
 	}
 	const { id, method, params, jsonrpc } = msg;
-	if (jsonrpc !== undefined && jsonrpc !== "2.0") {
+	if (jsonrpc !== "2.0") {
 		return fail(id ?? null, JSON_RPC.INVALID_REQUEST, "Invalid Request");
 	}
 	if (typeof method !== "string" || method.length === 0) {
@@ -1026,7 +1185,7 @@ export async function handleJsonRpc(msg: JsonRpcMessage, deps: McpDeps = default
 	}
 
 	// Notifications carry no id — no response expected.
-	if (method.startsWith("notifications/")) return null;
+	if (!("id" in msg) || method.startsWith("notifications/")) return null;
 
 	switch (method) {
 		case "initialize": {
@@ -1034,7 +1193,9 @@ export async function handleJsonRpc(msg: JsonRpcMessage, deps: McpDeps = default
 			return ok(id, {
 				protocolVersion: negotiateProtocolVersion(requested),
 				capabilities: { tools: {}, resources: {} },
-				serverInfo: { name: "kosha", version: KOSHA_MCP_VERSION },
+				serverInfo: { name: "kosha", title: "Kosha Model Discovery", version: KOSHA_MCP_VERSION },
+				instructions:
+					"Use kosha tools to discover models, compare live pricing, check off-peak coding plan discounts, and pick callable cheapest or strategy-ranked routes across 48 providers, 22 subscription plans, and local runtimes.",
 			});
 		}
 
@@ -1066,7 +1227,7 @@ export async function handleJsonRpc(msg: JsonRpcMessage, deps: McpDeps = default
 				} else if (uri === "kosha://anomalies") {
 					payload = await reg.pricingAnomalies();
 				} else {
-					return fail(id, JSON_RPC.INVALID_PARAMS, `unknown resource uri: ${uri}`);
+					return fail(id, JSON_RPC.RESOURCE_NOT_FOUND, `unknown resource uri: ${uri}`);
 				}
 				return ok(id, {
 					contents: [{ uri, mimeType: "application/json", text: JSON.stringify(payload, null, 2) }],
