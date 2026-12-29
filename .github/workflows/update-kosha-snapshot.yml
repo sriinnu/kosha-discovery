@@ -19,13 +19,14 @@ on:
   schedule:
     - cron: "0 6 * * 1"
 
-permissions:
-  contents: write
+permissions: read-all
 
 jobs:
   snapshot:
     if: ${{ github.event_name == 'workflow_dispatch' || vars.KOSHA_SNAPSHOT_SCHEDULE_ENABLED != 'false' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       # The `runner` context is not available in job-level `env`, so the
       # observability paths are resolved here and exported via GITHUB_ENV.
