@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM node:22-alpine AS builder
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS builder
 WORKDIR /app
 
 COPY package.json pnpm-lock.yaml tsconfig.json ./
@@ -14,7 +14,7 @@ RUN corepack enable \
  && pnpm run build \
  && pnpm prune --prod --ignore-scripts
 
-FROM node:22-alpine AS runtime
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS runtime
 WORKDIR /app
 
 LABEL org.opencontainers.image.source="https://github.com/sriinnu/kosha-discovery" \
