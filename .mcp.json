@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "kosha": {
+      "command": "npx",
+      "args": ["-y", "@sriinnu/kosha-discovery", "mcp"]
+    }
+  }
+}
