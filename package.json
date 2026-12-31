@@ -128,14 +128,14 @@
 		"LICENSE"
 	],
 	"dependencies": {
-		"@hono/node-server": "^2.1.13",
-		"hono": "^5.0.3"
+		"@hono/node-server": "^2.2.0",
+		"hono": "5.0.5"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.5",
+		"@biomejs/biome": "^2.6.12",
 		"@types/node": "^26.6.6",
 		"typescript": "^7.0.2",
-		"vite": "^8.3.6",
+		"vite": "^8.4.6",
 		"vitest": "^5.1.0"
 	},
 	"pnpm": {

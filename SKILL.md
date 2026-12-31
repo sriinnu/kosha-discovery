@@ -147,26 +147,27 @@ Full reference: `docs/api.md`.
 
 ## MCP server
 
-`kosha-mcp` (or `node dist/mcp-server.js`) speaks MCP over stdio (`2025-06-18`, `2025-03-26`, `2024-11-05`). Register with `claude mcp add kosha -- kosha-mcp` or the equivalent `mcpServers` entry.
+`kosha-mcp` (or `npx -y @sriinnu/kosha-discovery mcp` / `node dist/mcp-server.js`) speaks MCP over stdio (`2025-06-18`, `2025-03-26`, `2024-11-05`). Register with `claude mcp add kosha -- npx -y @sriinnu/kosha-discovery mcp` or the equivalent `mcpServers` entry.
 
 | Tool | Arguments |
 |---|---|
 | `kosha_query_models` | `provider`, `mode`, `capability`, `limit` |
 | `kosha_cheapest_model` | `capability`, `min_context_k`, `provider`, `limit`, `include_uncallable` |
 | `kosha_ranked_routes` | `strategy` (required), `capability`, `min_context_k`, `provider`, `limit`, `include_uncallable` |
-
-Both MCP tools return only routes you can call unless `include_uncallable: true`. `kosha_cheapest_model` adds `cheapestOverall` when the cheapest route needs a key you lack, with `toCall` naming the env var.
 | `kosha_model_detail` | `model` |
+| `kosha_newest_models` | `days`, `limit`, `provider`, `mode`, `include_resellers` |
 | `kosha_model_routes` | `model` |
 | `kosha_resolve_alias` | `alias` |
 | `kosha_provider_health` | `provider` |
 | `kosha_context_strategy` | `model`, `current_tokens`, `expected_output_tokens`, `expected_remaining_turns` |
 | `kosha_compare_models` | `models` |
-| `kosha_estimate_cost` | `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `service_tier` |
+| `kosha_estimate_cost` | `model`, `input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cache_write_1h_tokens`, `service_tier` |
 | `kosha_pricing_anomalies` | `provider`, `limit` |
 | `kosha_list_providers` | `authenticated_only` |
 | `kosha_offpeak_status` | `provider`, `active_only`, `include_uncallable`, `limit` |
 | `kosha_refresh_registry` | `provider` |
+
+`kosha_cheapest_model` and `kosha_ranked_routes` return only routes you can call unless `include_uncallable: true`. `kosha_cheapest_model` adds `cheapestOverall` when the cheapest route needs a key you lack, with `toCall` naming the env var.
 
 Also exposes MCP resources (`kosha://snapshot`, `kosha://providers`, `kosha://anomalies`). Tool execution failures come back as `isError: true` results; malformed JSON-RPC requests return `-32600`; unknown tools or bad arguments return `-32602`. Details: `docs/mcp.md`.
 

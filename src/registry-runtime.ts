@@ -115,7 +115,7 @@ export async function registryDiscover(
 	if (force) {
 		resetAllCatalogCaches(true);
 	} else {
-		const loaded = await dependencies.loadFromCache(providers);
+		const loaded = await dependencies.loadFromCache(providers, options?.includeLocal);
 		if (loaded) {
 			attributePricingSources(state, capturePricedModelKeys(state));
 			sanitizeRegistryPricing(state);

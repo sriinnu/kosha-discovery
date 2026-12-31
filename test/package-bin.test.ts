@@ -13,13 +13,17 @@
 
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { catalogCacheKey } from "../src/catalog-source.js";
 import { showSplash } from "../src/cli-help.js";
+import { readNudgeState, writeNudgeState } from "../src/cli-nudge.js";
 import { OpenRouterDiscoverer } from "../src/discovery/openrouter.js";
 import { TOOLS } from "../src/mcp-server.js";
 import { ModelRegistry } from "../src/registry.js";
+import { credentialStamp, loadRegistryFromCache } from "../src/registry-cache.js";
 import { registryWatchDiscovery } from "../src/registry-discovery.js";
 import { createRegistryState } from "../src/registry-state.js";
 import { assertCleanPayload, redactRequestSecrets } from "../src/security.js";
@@ -70,7 +74,7 @@ describe("package & MCP registry contract", () => {
 		expect(pkg.bin.kosha).toBe("dist/cli.js");
 		expect(pkg.bin["kosha-mcp"]).toBe("dist/mcp-server.js");
 		expect(pkg.engines.node).toBe(">=22.12.0");
-		expect(pkg.dependencies["@hono/node-server"]).toBe("^2.1.13");
+		expect(pkg.dependencies["@hono/node-server"]).toBe("^2.2.0");
 		expect(pkg.repository.url).toMatch(/^git\+https:\/\//);
 
 		const srv = JSON.parse(readFileSync(resolve(ROOT, "server.json"), "utf8"));
@@ -213,5 +217,71 @@ describe("server auth ordering, SSE cleanup & splash alignment", () => {
 		expect(boxLines.length).toBeGreaterThanOrEqual(8);
 		const widths = new Set(boxLines.map((l) => [...l].length));
 		expect(widths.size).toBe(1);
+	});
+});
+
+describe("pre-HN hardening regressions", () => {
+	it("fingerprints credentialStamp by secret hash without exposing raw values", () => {
+		const keyA = `synthetic_${randomBytes(12).toString("hex")}`;
+		const keyB = `synthetic_${randomBytes(12).toString("hex")}`;
+		const stampA = credentialStamp({ apiKey: keyA, source: "env", envVar: "TEST_API_KEY" });
+		const stampB = credentialStamp({ apiKey: keyB, source: "env", envVar: "TEST_API_KEY" });
+		expect(stampA).not.toBe(stampB);
+		expect(stampA).not.toContain(keyA);
+		expect(stampB).not.toContain(keyB);
+		expect(stampA).toMatch(/^env:TEST_API_KEY:[0-9a-f]{12}$/);
+		expect(credentialStamp({ source: "none" })).toBe("none");
+	});
+
+	it("filters disabled and local providers on cache hydration", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "kosha-cache-filter-"));
+		try {
+			const state = createRegistryState({
+				cacheDir: dir,
+				providers: { anthropic: { enabled: false } },
+			});
+			await state.cache.set(catalogCacheKey("providers_all"), [
+				makeProvider("anthropic", [makeCard({ provider: "anthropic" })]),
+				makeProvider("ollama", [makeCard({ provider: "ollama", source: "local" })]),
+				makeProvider("openai", [makeCard({ provider: "openai" })]),
+			]);
+			const loaded = await loadRegistryFromCache(state, undefined, undefined, false);
+			expect(loaded).toBe(true);
+			expect([...state.providerMap.keys()]).toEqual(["openai"]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("writes nudge state atomically without leaving temp files", () => {
+		const dir = mkdtempSync(join(tmpdir(), "kosha-nudge-atomic-"));
+		try {
+			const statePath = join(dir, "nudge.json");
+			expect(writeNudgeState({ runs: 7, disabled: true }, statePath)).toBe(true);
+			expect(readNudgeState(statePath)).toEqual({ runs: 7, disabled: true });
+			expect(readdirSync(dir)).toEqual(["nudge.json"]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("documents all 5 discovery routes and originProvider in openapi.yaml and all 15 tools in SKILL.md", () => {
+		const openapi = readFileSync(resolve(ROOT, "docs/openapi.yaml"), "utf8");
+		for (const route of [
+			"/api/discovery:",
+			"/api/discovery/delta:",
+			"/api/discovery/cheapest:",
+			"/api/discovery/binding:",
+			"/api/discovery/watch:",
+		]) {
+			expect(openapi).toContain(route);
+		}
+		expect(openapi).toContain("name: originProvider");
+		expect(openapi).not.toMatch(/name:\s*origin\b/);
+
+		const skill = readFileSync(resolve(ROOT, "SKILL.md"), "utf8");
+		for (const tool of TOOLS) {
+			expect(skill).toContain(`\`${tool.name}\``);
+		}
 	});
 });

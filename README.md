@@ -60,7 +60,7 @@ claude mcp add kosha -- npx -y @sriinnu/kosha-discovery mcp
   "mcpServers": {
     "kosha": {
       "command": "npx",
-      "args": ["-y", "--package=@sriinnu/kosha-discovery", "kosha-mcp"]
+      "args": ["-y", "@sriinnu/kosha-discovery", "mcp"]
     }
   }
 }
@@ -71,7 +71,7 @@ claude mcp add kosha -- npx -y @sriinnu/kosha-discovery mcp
 ```toml
 [mcp_servers.kosha]
 command = "npx"
-args = ["-y", "--package=@sriinnu/kosha-discovery", "kosha-mcp"]
+args = ["-y", "@sriinnu/kosha-discovery", "mcp"]
 ```
 
 ### Use from Python (OpenAI SDK)
