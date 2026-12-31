@@ -584,9 +584,12 @@ export class ModelRegistry {
 			loadDiscoverers: (providerIds, includeLocal) => loadRegistryDiscoverers(this.state, providerIds, includeLocal),
 			enrichModels: () => enrichRegistryModels(this.state),
 			populateModelAliases: () => populateRegistryModelAliases(this.state),
-			loadFromCache: (providerIds) =>
-				loadRegistryFromCache(this.state, providerIds, async (providerId) =>
-					credentialStamp(await resolveProviderCredential(this.state, resolvers, providerId)),
+			loadFromCache: (providerIds, includeLocal) =>
+				loadRegistryFromCache(
+					this.state,
+					providerIds,
+					async (providerId) => credentialStamp(await resolveProviderCredential(this.state, resolvers, providerId)),
+					includeLocal,
 				),
 			saveToCache: (scopedProviders) => saveRegistryToCache(this.state, scopedProviders),
 			snapshotForDelta: () => registrySnapshotForDelta(this.state),

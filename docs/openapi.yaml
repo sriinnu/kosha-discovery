@@ -30,7 +30,7 @@ paths:
       summary: List discovered models
       parameters:
         - { name: provider, in: query, schema: { type: string } }
-        - { name: origin, in: query, schema: { type: string } }
+        - { name: originProvider, in: query, schema: { type: string } }
         - { name: mode, in: query, schema: { type: string } }
         - { name: capability, in: query, schema: { type: string } }
       responses:
@@ -103,6 +103,65 @@ paths:
       summary: Quarantined and anomalous pricing entries
       responses:
         "200": { description: Anomaly list }
+  /api/discovery:
+    get:
+      summary: Versioned v1 discovery snapshot (providers, models, roles, health, credential prompts)
+      responses:
+        "200": { description: Discovery snapshot v1 }
+  /api/discovery/delta:
+    get:
+      summary: Incremental discovery deltas since a cursor
+      parameters:
+        - { name: sinceCursor, in: query, schema: { type: string } }
+        - { name: changedSince, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Discovery delta v1 }
+  /api/discovery/cheapest:
+    get:
+      summary: Discovery-plane cheapest candidate ranking
+      parameters:
+        - { name: role, in: query, schema: { type: string } }
+        - { name: capability, in: query, schema: { type: string } }
+        - { name: mode, in: query, schema: { type: string } }
+        - { name: provider, in: query, schema: { type: string } }
+        - { name: originProvider, in: query, schema: { type: string } }
+        - { name: minContext, in: query, schema: { type: integer } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: priceMetric, in: query, schema: { type: string, enum: [input, output, blended] } }
+        - { name: preferLocalProviders, in: query, schema: { type: boolean } }
+        - { name: allowCrossProvider, in: query, schema: { type: boolean } }
+      responses:
+        "200": { description: Cheapest candidates }
+        "400": { description: Invalid query parameter }
+  /api/discovery/binding:
+    get:
+      summary: Discovery-plane execution binding hints for callers
+      parameters:
+        - { name: role, in: query, schema: { type: string } }
+        - { name: capability, in: query, schema: { type: string } }
+        - { name: mode, in: query, schema: { type: string } }
+        - { name: provider, in: query, schema: { type: string } }
+        - { name: originProvider, in: query, schema: { type: string } }
+        - { name: minContext, in: query, schema: { type: integer } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: priceMetric, in: query, schema: { type: string, enum: [input, output, blended] } }
+        - { name: preferLocalProviders, in: query, schema: { type: boolean } }
+        - { name: allowCrossProvider, in: query, schema: { type: boolean } }
+      responses:
+        "200": { description: Execution binding hints }
+        "400": { description: Invalid query parameter }
+  /api/discovery/watch:
+    get:
+      summary: Server-Sent Events stream of live discovery deltas
+      parameters:
+        - { name: sinceCursor, in: query, schema: { type: string } }
+        - { name: changedSince, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: SSE delta stream
+          content:
+            text/event-stream:
+              schema: { type: string }
   /api/refresh:
     post:
       summary: Trigger a fresh discovery pass (requires KOSHA_PROXY_TOKEN when set)

@@ -126,7 +126,7 @@ export const TOOLS = [
 	{
 		name: "kosha_query_models",
 		description:
-			"List AI models from the local kosha registry. Optionally filter by provider, mode, or capability tag. Returns id, provider, name, mode, context window, capabilities, and pricing.",
+			"Browse and filter AI models in the local kosha registry by provider, mode, or capability tag. Returns up to limit rows with id, provider, name, mode, context window, capabilities, and pricing. Use kosha_cheapest_model or kosha_ranked_routes to pick a callable route by price or strategy, kosha_newest_models for recent releases, or kosha_model_detail for one model's full metadata.",
 		annotations: { title: "Query Models", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
@@ -155,7 +155,7 @@ export const TOOLS = [
 	{
 		name: "kosha_cheapest_model",
 		description:
-			"Find the cheapest AI model you can call now (a key it accepted, or a local runtime that answered) that meets your requirements. Returns ranked matches with per-million token pricing. When a cheaper route needs a key you don't have, it comes back as cheapestOverall with a toCall hint naming the env var. Models a subscription plan already pays for come back separately in includedInPlans, never ranked as free. Use this before routing a request to pick the most cost-effective option.",
+			"Find the lowest-price AI models you can call right now (accepted key or responding local runtime) that match your filters. Returns ranked matches ascending by price with per-million token rates; a cheaper route lacking a key appears in cheapestOverall with a toCall env var hint, and subscription-plan models appear separately in includedInPlans. Use kosha_ranked_routes for latency, reliability, or balanced ranking, or kosha_model_routes to compare routes for one known model.",
 		annotations: { title: "Find Cheapest Model", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
@@ -190,7 +190,7 @@ export const TOOLS = [
 	{
 		name: "kosha_ranked_routes",
 		description:
-			"Rank chat-model routes you can call now by strategy: cheapest (price only), fastest (observed p95 latency), reliable (circuit-breaker state plus timeout / auth-error history), or balanced (weighted blend of all three). Providers whose breaker is open always sort last, so the result doubles as a failover order. Accepts the same filters as kosha_cheapest_model, include_uncallable included.",
+			"Rank callable chat-model routes by strategy: cheapest (price), fastest (observed p95 latency), reliable (circuit-breaker state plus timeout/auth-error history), or balanced (weighted blend). Providers with open circuit breakers always sort last, making the result a ready failover order. Use kosha_cheapest_model when you only want pure price ranking with cheapestOverall hints, or kosha_model_routes for all serving paths of one specific model.",
 		annotations: { title: "Rank Routes by Strategy", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
@@ -227,7 +227,7 @@ export const TOOLS = [
 	{
 		name: "kosha_model_detail",
 		description:
-			"Get full details for a specific model — pricing, capabilities, context window, tool dialect, structured output modes, status, and deprecation info.",
+			"Get full metadata for a single model ID or alias: pricing, capabilities, context window, tool dialect, structured output modes, auth status, lifecycle/deprecation status, and priceWarnings. Returns isError: true if the model is not found. Use kosha_compare_models for multiple models side-by-side, kosha_query_models to browse lists, or kosha_resolve_alias if you only need canonical ID resolution.",
 		annotations: { title: "Get Model Detail", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
@@ -245,7 +245,7 @@ export const TOOLS = [
 	{
 		name: "kosha_newest_models",
 		description:
-			"The newest models, newest first, one row per model on its maker's own route. A model with no catalog release date is dated by another route that has one, then by the day kosha first saw it; `dateSource` says which. Use it to answer 'what's new' or to check that a just-released model is known.",
+			"List the newest models, newest first, returning one row per model on its maker's route (unless include_resellers is true), truncated to limit (default 25). Models without a catalog release date fall back to another route's date or first-seen day, indicated by dateSource. Use kosha_query_models for general catalog filtering across all ages.",
 		annotations: { title: "List Newest Models", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
@@ -270,7 +270,7 @@ export const TOOLS = [
 	{
 		name: "kosha_model_routes",
 		description:
-			"List all serving-layer routes for a model (direct provider, OpenRouter, Bedrock, Vertex, etc.) with pricing per route. Useful for finding the cheapest or most available path to a specific model.",
+			"List every serving-layer route for one known model (direct provider, OpenRouter, Bedrock, Vertex, etc.) with per-route pricing and availability. Use kosha_cheapest_model or kosha_ranked_routes when selecting across different models rather than comparing hosting paths for the same model.",
 		annotations: { title: "List Model Routes", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
@@ -283,7 +283,8 @@ export const TOOLS = [
 	},
 	{
 		name: "kosha_resolve_alias",
-		description: "Resolve a model alias or short name to its canonical ID and provider.",
+		description:
+			"Resolve a short model alias or nickname to its canonical ID, provider, and display name. Returns { alias, resolved, isAlias, provider, name }, with provider and name null when unrecognized. Use kosha_model_detail when you want full pricing, capabilities, and lifecycle metadata.",
 		annotations: { title: "Resolve Model Alias", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
@@ -301,7 +302,7 @@ export const TOOLS = [
 	{
 		name: "kosha_provider_health",
 		description:
-			"Get authentication and health status for all discovered providers. Shows which providers are active, which need credentials, and any recent discovery errors.",
+			"Inspect authentication state, circuit-breaker health, and recent redacted discovery errors from the current registry state (optionally scoped to one provider ID). Use kosha_list_providers for a summary inventory including model counts and prompt-cache behavior, or kosha_refresh_registry to force a new live discovery pass.",
 		annotations: { title: "Get Provider Health", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
@@ -314,7 +315,7 @@ export const TOOLS = [
 	{
 		name: "kosha_context_strategy",
 		description:
-			"Advise on context management for a long-running conversation. Given a model and current token usage, returns ranked options (continue, enable prompt cache, compact + continue, switch to long-context tier, switch model, batch offload) with rough cost-per-turn math. Useful before deciding whether to summarize, swap models, or just keep going.",
+			"Recommend context-management strategies for a long-running conversation given a model and token counts. Returns ranked options (continue, prompt cache, compact, long-context tier, switch model, batch offload) with estimated cost-per-turn math derived from resolved pricing. Use kosha_estimate_cost for a single-request dollar calculation instead.",
 		annotations: { title: "Advise Context Strategy", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
@@ -345,7 +346,7 @@ export const TOOLS = [
 	{
 		name: "kosha_compare_models",
 		description:
-			"Compare two or more models side-by-side: resolved pricing (active tier/band/schedule), context window, max output, capabilities, prompt-cache behavior, and lifecycle status.",
+			"Compare multiple models side-by-side in the order requested: resolved pricing (active tier/band/schedule), context window, max output, capabilities, prompt-cache behavior, and lifecycle status. Unknown entries return { requested, found: false }. Use kosha_model_detail for a single model or kosha_estimate_cost for token-count dollar math.",
 		annotations: { title: "Compare Models", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
@@ -364,7 +365,7 @@ export const TOOLS = [
 	{
 		name: "kosha_estimate_cost",
 		description:
-			"Estimate the USD cost of a single request for a model given input, output, cache-read, and cache-write token counts (applying long-context bands, active schedules, and optional service_tier).",
+			"Calculate the exact cost of a single request for one known model given uncached input, output, reasoning, cache-read, cache-write, and optional 1-hour cache-write token counts (applying long-context bands, active schedules, and optional service_tier). Returns { model, provider, currency, serviceTier?, appliedBand, inputUsd, outputUsd, reasoningUsd, cacheReadUsd, cacheWriteUsd, totalUsd }, or isError: true if the model is unknown or unpriced. Use kosha_compare_models to compare rates side-by-side or kosha_cheapest_model to discover cheaper models.",
 		annotations: { title: "Estimate Request Cost", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
@@ -404,7 +405,8 @@ export const TOOLS = [
 	},
 	{
 		name: "kosha_pricing_anomalies",
-		description: "List unexpected (>25%) pricing changes detected across catalog refreshes.",
+		description:
+			"List unexpected (>25%) pricing changes quarantined across catalog refreshes, most recent first, returning { count, total, anomalies }. Use kosha_model_detail to inspect whether a single model carries pricing warnings.",
 		annotations: { title: "List Pricing Anomalies", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
@@ -424,7 +426,7 @@ export const TOOLS = [
 	{
 		name: "kosha_list_providers",
 		description:
-			"List all discovered providers with model counts, credential status, prompt-cache behavior, and runtime circuit-breaker health.",
+			"List all discovered providers (or only authenticated ones when authenticated_only is true) with model counts, credential source, prompt-cache behavior, and cached circuit-breaker state. Use kosha_provider_health to inspect discovery errors and auth diagnostics in detail.",
 		annotations: { title: "List Providers", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
@@ -441,7 +443,7 @@ export const TOOLS = [
 	{
 		name: "kosha_offpeak_status",
 		description:
-			"Show active and upcoming off-peak discounts across subscription plans (quota multiplier & stretch) and pay-as-you-go time-of-day pricing schedules.",
+			"Check active and upcoming off-peak discounts across subscription plans (quota multiplier & stretch) and pay-as-you-go time-of-day pricing schedules, including public unauthenticated plan schedules when include_uncallable is true (default). Returns { asOf, count, activeCount, entries } sorted with active discounts first, then upcoming windows, each entry showing type (plan or payg), multiplier, discountPercent, callability, and UTC window details. Use kosha_cheapest_model or kosha_ranked_routes to select a specific callable route for a request.",
 		annotations: { title: "Get Off-Peak Discounts", ...READ_ONLY_ANNOTATIONS },
 		inputSchema: {
 			type: "object",
@@ -471,7 +473,7 @@ export const TOOLS = [
 	{
 		name: "kosha_refresh_registry",
 		description:
-			"Force a live refresh of the registry cache (all providers or a single provider ID) and report updated counts and any redacted errors.",
+			"Force a live refresh of the registry cache (all providers or one optional provider ID) over the network and return updated provider/model counts plus any redacted errors. Call this only when the cached catalog is stale or after adding/rotating credentials; use read-only query tools otherwise.",
 		annotations: {
 			title: "Refresh Registry Cache",
 			readOnlyHint: false,

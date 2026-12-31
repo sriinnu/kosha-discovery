@@ -10,7 +10,8 @@
  * @module cli-nudge
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { c, DIM } from "./cli-format.js";
@@ -80,13 +81,20 @@ export function readNudgeState(statePath = defaultNudgeStatePath()): NudgeState 
 	}
 }
 
-/** Write nudge state best-effort (never fails a CLI command on read-only filesystems). */
+/** Write nudge state atomically best-effort (never fails a CLI command on read-only filesystems). */
 export function writeNudgeState(state: NudgeState, statePath = defaultNudgeStatePath()): boolean {
+	const tmpPath = `${statePath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
 	try {
 		mkdirSync(dirname(statePath), { recursive: true });
-		writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
+		writeFileSync(tmpPath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
+		renameSync(tmpPath, statePath);
 		return true;
 	} catch {
+		try {
+			unlinkSync(tmpPath);
+		} catch {
+			// Ignore cleanup failure when the temp file was never created.
+		}
 		return false;
 	}
 }

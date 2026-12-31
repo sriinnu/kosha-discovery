@@ -6,6 +6,7 @@
  * @module
  */
 
+import { createHash } from "node:crypto";
 import { catalogCacheKey } from "./catalog-source.js";
 import { applyCitedPrices, applyDueChanges } from "./discovery/cited-prices.js";
 import { applyFreeTierFlag } from "./discovery/free-tier.js";
@@ -89,11 +90,17 @@ export async function loadRegistryFromCache(
 	state: RegistryState,
 	providerIds?: string[],
 	stampFor?: (providerId: string) => Promise<string>,
+	includeLocal = true,
 ): Promise<boolean> {
 	const ttl = state.config.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
 	const stamps = stampFor
 		? (await state.cache.get<Record<string, string>>(catalogCacheKey(CREDENTIAL_STAMPS_KEY)))?.data
 		: undefined;
+	const allowProvider = (providerId: string): boolean => {
+		if (getProviderConfig(state.config, providerId)?.enabled === false) return false;
+		if (!includeLocal && getProviderDescriptor(providerId)?.isLocal === true) return false;
+		return true;
+	};
 
 	if (!providerIds || providerIds.length === 0) {
 		const allEntry = await state.cache.get<ProviderInfo[]>(catalogCacheKey("providers_all"));
@@ -113,6 +120,7 @@ export async function loadRegistryFromCache(
 		}
 
 		for (const provider of allEntry.data) {
+			if (!allowProvider(provider.id)) continue;
 			state.providerMap.set(provider.id, withCuratedPricing(provider));
 		}
 		state.discoveredAt = allEntry.timestamp;
@@ -135,15 +143,26 @@ export async function loadRegistryFromCache(
 			: undefined;
 		if (!(await cacheCredentialsMatch(state, providerIds, scoped, stampFor))) return false;
 	}
-	for (const entry of entries) state.providerMap.set(entry.id, withCuratedPricing(entry));
+	for (const entry of entries) {
+		if (!allowProvider(entry.id)) continue;
+		state.providerMap.set(entry.id, withCuratedPricing(entry));
+	}
 
 	state.discoveredAt = Number.isFinite(oldestTimestamp) ? oldestTimestamp : Date.now();
 	return true;
 }
 
-/** What a credential looks like to the cache: its source and env var, never the key. */
+/**
+ * What a credential looks like to the cache: its source, optional env var, and
+ * a truncated SHA-256 fingerprint of the active secret so key rotation inside
+ * the same env var invalidates stale cache entries without storing raw keys.
+ */
 export function credentialStamp(credential: CredentialResult): string {
-	return credential.envVar ? `${credential.source}:${credential.envVar}` : credential.source;
+	const base = credential.envVar ? `${credential.source}:${credential.envVar}` : credential.source;
+	const secret = credential.apiKey ?? credential.accessToken;
+	if (!secret) return base;
+	const fingerprint = createHash("sha256").update(secret).digest("hex").slice(0, 12);
+	return `${base}:${fingerprint}`;
 }
 
 /** The credential this process would discover `providerId` with. */

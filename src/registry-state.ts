@@ -84,7 +84,7 @@ export interface DiscoveryDependencies {
 	/** Populate reverse aliases on discovered models. */
 	populateModelAliases: () => void;
 	/** Load fresh provider data from disk cache if available. */
-	loadFromCache: (providerIds?: string[]) => Promise<boolean>;
+	loadFromCache: (providerIds?: string[], includeLocal?: boolean) => Promise<boolean>;
 	/** Persist current provider data to disk cache. */
 	saveToCache: (scopedProviders?: readonly string[]) => Promise<void>;
 	/** Fallback credential resolution when the credential module is unavailable. */
