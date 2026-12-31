@@ -13,6 +13,22 @@ is tracked separately via `DISCOVERY_SCHEMA_VERSION` (v1 as of 0.8.0).
 
 ## [Unreleased]
 
+## [1.21.2] — 2026-12-31
+
+### Added
+
+- **MCP auto-discovery & OpenAPI coverage** — Added root `.mcp.json` for zero-config MCP client auto-discovery (#164) and documented all 5 live `/api/discovery*` routes in `docs/openapi.yaml` (#165).
+- **Regression tests** — Added tests for hashed `credentialStamp()`, `enabled: false` / `includeLocal: false` cache filtering, and atomic nudge state writes (#165).
+
+### Fixed
+
+- **Security & supply chain** — Upgraded `hono` to exact `5.0.5` (CVSS 7.5 fixes; respects 7-day `minimumReleaseAge`), pinned `Dockerfile` `node:22-alpine` multi-arch digest, verified `npm-11.21.0.tgz` via SHA-256 in `release-npm.yml`, scoped workflow write permissions to individual jobs (#161–#163, #165), fingerprinted `credentialStamp()` with `scryptSync` (clearing CodeQL `js/insufficient-password-hash`), and switched `writeNudgeState()` to atomic temp-file + rename (#165).
+- **Cache filtering & docs drift** — Honored `enabled: false` and `includeLocal: false` on cache hydration; fixed `/api/models` query param `origin` → `originProvider` in `docs/openapi.yaml`; synced `SKILL.md` (added `kosha_newest_models`, fixed table), `README.md` (`npx -y @sriinnu/kosha-discovery mcp`), `docs/mcp.md` (`kosha_estimate_cost` args), and `action.yml` comment (#165).
+
+### Changed
+
+- **Dependencies & MCP descriptions** — Upgraded `@hono/node-server` (`^2.2.0`), `@biomejs/biome` (`^2.6.12`, migrated `biome.json`), and `vite` (`^8.4.6`); upgraded all 15 MCP `TOOLS` descriptions with sibling disambiguation, return fields, ordering, and unpriced behavior (#165); added the TensorBlock MCP Index badge to `README.md` (#163).
+
 ## [1.21.1] — 2026-12-28
 
 ### Added

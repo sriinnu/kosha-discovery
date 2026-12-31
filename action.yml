@@ -23,7 +23,7 @@ inputs:
       action was released with, so a new npm publish does not change what your
       CI runs until you move the action tag. Set `latest` to opt back in.
     required: false
-    default: "1.21.1"
+    default: "1.21.2"
 
 outputs:
   findings:
@@ -55,7 +55,7 @@ runs:
           exit 1
         fi
         REPORT="$RUNNER_TEMP/kosha-doctor.json"
-        # The package ships two bins (kosha, kosha-mcp), so npx needs told
+        # The package ships three bins (kosha, kosha-discovery, kosha-mcp), so npx needs told
         # which one. GitHub runs this step with `bash -e`; the `|| STATUS=$?`
         # keeps a failing gate (exit 2) from aborting before it is reported.
         # npx runs from $RUNNER_TEMP, not the caller's checkout: in a checkout
