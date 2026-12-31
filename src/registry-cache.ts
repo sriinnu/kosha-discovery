@@ -6,7 +6,7 @@
  * @module
  */
 
-import { createHash } from "node:crypto";
+import { scryptSync } from "node:crypto";
 import { catalogCacheKey } from "./catalog-source.js";
 import { applyCitedPrices, applyDueChanges } from "./discovery/cited-prices.js";
 import { applyFreeTierFlag } from "./discovery/free-tier.js";
@@ -154,14 +154,14 @@ export async function loadRegistryFromCache(
 
 /**
  * What a credential looks like to the cache: its source, optional env var, and
- * a truncated SHA-256 fingerprint of the active secret so key rotation inside
+ * a truncated scrypt fingerprint of the active secret so key rotation inside
  * the same env var invalidates stale cache entries without storing raw keys.
  */
 export function credentialStamp(credential: CredentialResult): string {
 	const base = credential.envVar ? `${credential.source}:${credential.envVar}` : credential.source;
 	const secret = credential.apiKey ?? credential.accessToken;
 	if (!secret) return base;
-	const fingerprint = createHash("sha256").update(secret).digest("hex").slice(0, 12);
+	const fingerprint = scryptSync(secret, "kosha-cache-stamp-v1", 16).toString("hex").slice(0, 12);
 	return `${base}:${fingerprint}`;
 }
 
