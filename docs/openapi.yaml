@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: kosha-discovery HTTP API & OpenAI-Compatible Proxy
-  version: 1.21.1
+  version: 1.21.2
   description: |
     Local model discovery registry, pricing API, health/metrics endpoints, and
     OpenAI-compatible / Anthropic-compatible routing proxy.

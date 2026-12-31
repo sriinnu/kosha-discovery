@@ -44,7 +44,7 @@ Tool-execution failures (a provider timing out, a model not found) come back as 
 | `kosha_newest_models` | The newest models, newest first, on the maker's route; each row says how it was dated (`dateSource`: `release`, `route`, `first-seen`) and where else it's served (`alsoOn`) | `days`, `limit`, `provider`, `mode`, `include_resellers` |
 | `kosha_context_strategy` | Ranked context-management options (continue / cache / compact / switch / batch) with per-turn cost math | `model`, `current_tokens`, `expected_output_tokens`, `expected_remaining_turns` |
 | `kosha_compare_models` | Compare multiple models side-by-side (resolved pricing, `planDiscount`, `scheduleStatus`, context, capabilities, cache behavior, lifecycle status) | `models` |
-| `kosha_estimate_cost` | Estimate request USD cost for explicit input, output, cache-read, and cache-write tokens | `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `service_tier` |
+| `kosha_estimate_cost` | Estimate request USD cost for explicit input, output, reasoning, cache-read, and cache-write tokens | `model`, `input_tokens`, `output_tokens`, `reasoning_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cache_write_1h_tokens`, `service_tier` |
 | `kosha_pricing_anomalies` | List >25% unexpected rate shifts recorded across catalog refreshes | `provider`, `limit` |
 | `kosha_list_providers` | Providers with auth state, model count, prompt-cache behavior, and breaker health | `authenticated_only` |
 | `kosha_offpeak_status` | Active and upcoming off-peak discounts across subscription plans (quota multiplier & stretch) and pay-as-you-go schedules; defaults `include_uncallable: true` with `accessFields` on every row | `provider`, `active_only`, `include_uncallable`, `limit` |
